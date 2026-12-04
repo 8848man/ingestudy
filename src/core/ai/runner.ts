@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 /** 학습 작업자 호출은 이 어댑터를 거친다. CLI에는 필요한 프롬프트만 stdin으로 전달한다. */
@@ -39,12 +39,14 @@ export function resolveCli(command: "claude" | "codex", options: {
   platform?: NodeJS.Platform;
   env?: NodeJS.ProcessEnv;
   exists?: (file: string) => boolean;
+  readFile?: (file: string) => string;
   node?: string;
   override?: string | null;
 } = {}): { command: string; args: string[] } {
   const platform = options.platform ?? process.platform;
   const env = options.env ?? process.env;
   const exists = options.exists ?? existsSync;
+  const readFile = options.readFile ?? ((file: string) => readFileSync(file, "utf8"));
   const node = options.node ?? process.execPath;
   const overrideName = `INGESTUDY_${command.toUpperCase()}_BIN`;
   const override = options.override ?? env[overrideName];
@@ -62,10 +64,22 @@ export function resolveCli(command: "claude" | "codex", options: {
     if (exists(file)) return { command: file, args: [] };
   }
   const roots = [...new Set([env.APPDATA && path.win32.join(env.APPDATA, "npm"), env.npm_config_prefix, ...dirs].filter((value): value is string => Boolean(value)))];
-  const packageEntry = command === "claude" ? ["@anthropic-ai", "claude-code", "cli.js"] : ["@openai", "codex", "bin", "codex.js"];
+  const packageName = command === "claude" ? ["@anthropic-ai", "claude-code"] : ["@openai", "codex"];
   for (const root of roots) {
-    const file = path.win32.join(root, "node_modules", ...packageEntry);
-    if (exists(file)) return { command: node, args: [file] };
+    const packageDir = path.win32.join(root, "node_modules", ...packageName);
+    const manifest = path.win32.join(packageDir, "package.json");
+    if (!exists(manifest)) continue;
+    let bin: unknown;
+    try {
+      const metadata: unknown = JSON.parse(readFile(manifest));
+      if (metadata && typeof metadata === "object" && "bin" in metadata) bin = metadata.bin;
+    } catch { continue; }
+    const entry = typeof bin === "string" ? bin : bin && typeof bin === "object" && command in bin ? (bin as Record<string, unknown>)[command] : undefined;
+    if (typeof entry !== "string") continue;
+    const file = path.win32.resolve(packageDir, entry);
+    if (!exists(file)) continue;
+    if (/\.exe$/i.test(file)) return { command: file, args: [] };
+    if (/\.(js|mjs|cjs)$/i.test(file)) return { command: node, args: [file] };
   }
   throw new CliNotFoundError(`${command} 실행 도구를 찾지 못했습니다. 설치 상태와 PATH를 확인하거나 ${overrideName}에 .exe 또는 JavaScript 진입점 경로를 지정하세요.`);
 }
