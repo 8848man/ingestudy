@@ -4,6 +4,8 @@ import path from "node:path";
 import type { Store } from "../core/db/store.js";
 import type { LearningWorker } from "../core/ai/worker.js";
 import { evaluateAnswer, generateFollowUp, reviewAppeal } from "../core/ai/cards.js";
+import { probeCli } from "../core/ai/runner.js";
+import type { Settings } from "../core/config.js";
 
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -19,6 +21,18 @@ export interface ServerDeps {
   webDir: string | null;
   vaultConfigured: boolean;
   worker?: LearningWorker;
+  getSettings?: () => Settings;
+  updateSettings?: (input: unknown) => Settings;
+  getWorker?: () => LearningWorker;
+}
+
+function localSettingsRequest(req: http.IncomingMessage): boolean {
+  const address = req.socket.remoteAddress;
+  const host = req.headers.host ?? "";
+  const origin = req.headers.origin;
+  return (address === "127.0.0.1" || address === "::1" || address === "::ffff:127.0.0.1")
+    && /^(127\.0\.0\.1|localhost)(:\d+)?$/.test(host)
+    && (!origin || origin === `http://${host}`);
 }
 
 async function readJson(req: http.IncomingMessage): Promise<Record<string, unknown>> {
@@ -40,6 +54,19 @@ function sendJson(res: http.ServerResponse, status: number, body: unknown): void
 export function createServer(deps: ServerDeps): http.Server {
   return http.createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
+    if (url.pathname === "/api/settings" && req.method === "PUT") {
+      if (!localSettingsRequest(req)) return sendJson(res, 403, { error: "local_only" });
+      if (!deps.updateSettings) return sendJson(res, 404, { error: "not_found" });
+      try { return sendJson(res, 200, { settings: deps.updateSettings(await readJson(req)) }); }
+      catch (error) { return sendJson(res, 400, { error: error instanceof Error ? error.message : "invalid_settings" }); }
+    }
+    if (url.pathname === "/api/settings/check" && req.method === "POST") {
+      if (!localSettingsRequest(req)) return sendJson(res, 403, { error: "local_only" });
+      if (!deps.getSettings) return sendJson(res, 404, { error: "not_found" });
+      const settings = deps.getSettings();
+      try { return sendJson(res, 200, { tool: settings.aiTool, ...await probeCli(settings.aiTool, settings.aiBinPath) }); }
+      catch (error) { return sendJson(res, 200, { tool: settings.aiTool, error: error instanceof Error ? error.message : "도구 확인 실패" }); }
+    }
     if (req.method === "POST" && url.pathname === "/api/answers") {
       try {
         const body = await readJson(req);
@@ -47,7 +74,8 @@ export function createServer(deps: ServerDeps): http.Server {
           return sendJson(res, 400, { error: "invalid_answer" });
         }
         const id = deps.store.saveAnswer(body.cardId, body.answer.trim(), new Date().toISOString());
-        if (deps.worker) void evaluateAnswer(deps.store, deps.worker, id);
+        const worker = deps.getWorker?.() ?? deps.worker;
+        if (worker) void evaluateAnswer(deps.store, worker, id);
         return sendJson(res, 202, { id });
       } catch { return sendJson(res, 400, { error: "invalid_json" }); }
     }
@@ -65,7 +93,8 @@ export function createServer(deps: ServerDeps): http.Server {
         const followUp = body.feedback !== "딱 좋음";
         if (!deps.store.createFeedback(id, body.feedback as string, typeof body.note === "string" ? body.note : null, followUp,
           typeof body.reason === "string" ? body.reason : null)) return sendJson(res, 409, { error: "feedback_exists" });
-        if (followUp && deps.worker) void generateFollowUp(deps.store, deps.worker, id);
+        const worker = deps.getWorker?.() ?? deps.worker;
+        if (followUp && worker) void generateFollowUp(deps.store, worker, id);
         else if (followUp) deps.store.finishFollowUp(id, "deferred", null, "학습 작업자가 설정되지 않았습니다.");
         return sendJson(res, 200, { ok: true });
       } catch { return sendJson(res, 400, { error: "invalid_json" }); }
@@ -79,7 +108,8 @@ export function createServer(deps: ServerDeps): http.Server {
           return sendJson(res, 400, { error: "invalid_appeal" });
         }
         if (!deps.store.createAppeal(id, body.reason.trim())) return sendJson(res, 409, { error: "appeal_exists" });
-        if (deps.worker) void reviewAppeal(deps.store, deps.worker, id);
+        const worker = deps.getWorker?.() ?? deps.worker;
+        if (worker) void reviewAppeal(deps.store, worker, id);
         else deps.store.finishAppeal(id, "deferred", null);
         return sendJson(res, 202, { ok: true });
       } catch { return sendJson(res, 400, { error: "invalid_json" }); }
@@ -87,8 +117,9 @@ export function createServer(deps: ServerDeps): http.Server {
     if (req.method !== "GET") return sendJson(res, 405, { error: "method_not_allowed" });
 
     if (url.pathname === "/api/health") {
-      return sendJson(res, 200, { ok: true, vaultConfigured: deps.vaultConfigured });
+      return sendJson(res, 200, { ok: true, vaultConfigured: deps.getSettings ? deps.getSettings().vaultPath !== null : deps.vaultConfigured });
     }
+    if (url.pathname === "/api/settings" && deps.getSettings) return sendJson(res, 200, { settings: deps.getSettings() });
     if (url.pathname === "/api/incidents") {
       const rows = deps.store.activeIncidents().map((r) => ({
         id: r.id,

@@ -48,13 +48,13 @@ function cardId(incidentId: string): string {
   return createHash("sha256").update(incidentId).digest("hex").slice(0, 24);
 }
 
-export async function generateCards(store: Store, worker: LearningWorker): Promise<{ generated: number; failed: number; deferred: number }> {
+export async function generateCards(store: Store, worker: LearningWorker, maxCards = 3): Promise<{ generated: number; failed: number; deferred: number }> {
   const candidates = store.activeIncidents().filter((i) =>
     (i.category === "concept_gap" || i.category === "tool_usage") && !store.cardForIncident(i.id));
   let generated = 0;
   let failed = 0;
   let deferred = 0;
-  for (let i = 0; i < candidates.length; i++) {
+  for (let i = 0; i < Math.min(candidates.length, maxCards); i++) {
     const incident: IncidentRow = candidates[i]!;
     const prompt = `다음 막힘에서 학습 카드 1장을 만드세요. 확인되지 않은 사실은 단정하지 말고, 제공된 근거 밖의 구체적 프로젝트 정보는 만들지 마세요. JSON 객체만 출력하세요. 키: title, reason, explanation, example, question, rubric(문자열 2~4개), modelAnswer. question은 새로운 상황에 적용하는 서술형 문제로, modelAnswer는 rubric의 모든 요소를 충족하게 하세요.\n분류: ${incident.category}\n막힘: ${incident.quote.slice(0, 2000)}`;
     const result = await worker.run({ kind: "generate_set", trigger: "batch", prompt });

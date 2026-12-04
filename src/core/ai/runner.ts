@@ -40,21 +40,22 @@ export function resolveCli(command: "claude" | "codex", options: {
   env?: NodeJS.ProcessEnv;
   exists?: (file: string) => boolean;
   node?: string;
+  override?: string | null;
 } = {}): { command: string; args: string[] } {
   const platform = options.platform ?? process.platform;
-  if (platform !== "win32") return { command, args: [] };
   const env = options.env ?? process.env;
   const exists = options.exists ?? existsSync;
   const node = options.node ?? process.execPath;
   const overrideName = `INGESTUDY_${command.toUpperCase()}_BIN`;
-  const override = env[overrideName];
+  const override = options.override ?? env[overrideName];
   if (override) {
-    const file = path.win32.resolve(override);
+    const file = path.resolve(override);
     if (!exists(file) || !/\.(exe|js|mjs|cjs)$/i.test(file)) {
       throw new CliNotFoundError(`${overrideName}에 실행 가능한 .exe 또는 JavaScript 진입점 경로를 지정하세요: ${file}`);
     }
     return /\.exe$/i.test(file) ? { command: file, args: [] } : { command: node, args: [file] };
   }
+  if (platform !== "win32") return { command, args: [] };
   const dirs = (env.PATH ?? env.Path ?? "").split(";").filter(Boolean);
   for (const dir of dirs) {
     const file = path.win32.join(dir, `${command}.exe`);
@@ -69,9 +70,9 @@ export function resolveCli(command: "claude" | "codex", options: {
   throw new CliNotFoundError(`${command} 실행 도구를 찾지 못했습니다. 설치 상태와 PATH를 확인하거나 ${overrideName}에 .exe 또는 JavaScript 진입점 경로를 지정하세요.`);
 }
 
-export const executeCli: CliExecutor = (command, args, prompt, timeoutMs) => new Promise((resolve, reject) => {
+export function makeCliExecutor(override?: string | null): CliExecutor { return (command, args, prompt, timeoutMs) => new Promise((resolve, reject) => {
   let target: ReturnType<typeof resolveCli>;
-  try { target = resolveCli(command as "claude" | "codex"); } catch (error) { reject(error); return; }
+  try { target = resolveCli(command as "claude" | "codex", { override }); } catch (error) { reject(error); return; }
   const child = spawn(target.command, [...target.args, ...args], { shell: false, windowsHide: true, stdio: ["pipe", "pipe", "ignore"] });
   let stdout = "";
   let timedOut = false;
@@ -88,7 +89,26 @@ export const executeCli: CliExecutor = (command, args, prompt, timeoutMs) => new
   });
   child.on("close", (code) => { clearTimeout(timer); resolve({ stdout, code, timedOut }); });
   child.stdin.end(prompt);
-});
+}); }
+
+export const executeCli = makeCliExecutor();
+
+export async function probeCli(tool: "claude" | "codex", override?: string | null): Promise<{ path: string; version: string }> {
+  const target = resolveCli(tool, { override });
+  return new Promise((resolve, reject) => {
+    const child = spawn(target.command, [...target.args, "--version"], { shell: false, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+    let output = "";
+    const timer = setTimeout(() => child.kill(), 5000);
+    child.stdout.on("data", (chunk: Buffer) => { output += chunk.toString(); });
+    child.stderr.on("data", (chunk: Buffer) => { output += chunk.toString(); });
+    child.on("error", (error) => { clearTimeout(timer); reject(error); });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      if (code !== 0) return reject(new Error("실행 도구 버전을 확인할 수 없습니다."));
+      resolve({ path: target.args[0] ?? target.command, version: output.trim().slice(0, 200) });
+    });
+  });
+}
 
 export class CliRunner implements AiRunner {
   readonly name: string;

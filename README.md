@@ -105,6 +105,16 @@ npm start           # http://127.0.0.1:4317
 | `INGESTUDY_PORT` | 서버 포트 | `4317` |
 | `INGESTUDY_AI_TOOL` | 학습 작업자 실행 도구 (`claude` 또는 `codex`) | `claude` |
 | `INGESTUDY_AI_DAILY_LIMIT` | 하루 CLI 호출 상한 (1 이상) | `20` |
+| `INGESTUDY_AI_BIN` | AI 실행 파일 또는 JavaScript 진입점 절대 경로 | 자동 탐색 |
+| `INGESTUDY_PREFETCH_CARDS` | 배치에서 미리 만들 카드 수 (0~100) | `3` |
+
+### PC 자료 연결 · 설정
+
+`npm start` 뒤 PC에서 `http://127.0.0.1:4317/ingest`를 엽니다. 볼트 루트, AI 도구(`claude`/`codex`), 실행 경로, 하루 호출 상한, 미리 만들 카드 수를 저장할 수 있습니다. 읽을 범위는 `projects/`·`wiki/` 아래 `.md`로 고정되어 표시됩니다. 연결 확인은 저장된 도구의 경로와 버전을 표시하며 AI 작업을 호출하지 않습니다.
+
+설정은 `INGESTUDY_DATA_DIR`(기본 `./data`) 아래 `settings.json`에 저장하며 Git에서 제외됩니다. **저장된 설정 > 환경 변수 > 기본값** 순서로 적용됩니다. `INGESTUDY_DATA_DIR`와 `INGESTUDY_PORT`는 환경 변수 전용입니다. 기존 Windows용 `INGESTUDY_CLAUDE_BIN`·`INGESTUDY_CODEX_BIN`은 UI의 실행 경로가 비어 있을 때 도구 탐색에 사용됩니다. 설정을 저장하면 서버의 이후 AI 작업에 즉시 적용되고, `scan`·`classify`·`generate` 명령은 다음 실행부터 적용됩니다. 볼트 경로 변경은 이미 저장된 파생 데이터를 자동 재스캔하지 않으므로 `npm run scan` 또는 `npm run classify`를 다시 실행하세요.
+
+설정 변경과 연결 확인 API는 PC의 localhost 접속으로 제한됩니다. 폰 PWA는 설정 조회만 하며, 폰에서 별도 AI 연동 없이 PC 서버를 통해 AI 작업을 사용합니다. 현재 서버는 PC의 `127.0.0.1`에만 열립니다. 폰 접속·PWA는 후속 단계입니다.
 
 ## 라이선스
 MIT
