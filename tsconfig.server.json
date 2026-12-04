@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist/server",
+    "lib": ["ES2022"],
+    "noEmit": false
+  },
+  "include": ["src/core", "src/server", "src/cli"]
+}
