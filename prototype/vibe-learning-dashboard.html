@@ -3,12 +3,16 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>목표 비서 — PC 학습 대시보드</title>
+  <title>Ingestudy — /ingest PC 대시보드 (v0.2 프로토타입)</title>
+  <!--
+    Ingestudy 명세 v0.2.2 기준 화면 시뮬레이션(/ingest).
+    모든 막힘·카드·경로·날짜는 합성 예시 데이터다. 볼트를 읽거나 쓰지 않고, AI를 호출하지 않으며, 주간 요약을 제출하지 않는다.
+  -->
   <style>
-    :root { color-scheme:light; --bg:#f5f7f4; --paper:#ffffff; --ink:#15231d; --muted:#65746b; --line:#dfe7df; --green:#1d6349; --green-soft:#e8f3eb; --gold:#b98536; --gold-soft:#fff5e5; --blue:#5a7d99; --shadow:0 14px 44px rgba(21,48,33,.07); font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif; }
+    :root { color-scheme:light; --bg:#f5f7f4; --paper:#ffffff; --ink:#15231d; --muted:#65746b; --line:#dfe7df; --green:#1d6349; --green-soft:#e8f3eb; --gold:#b98536; --gold-soft:#fff5e5; --blue:#5a7d99; --red:#b6553c; --red-soft:#fbece7; --shadow:0 14px 44px rgba(21,48,33,.07); font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif; }
     * { box-sizing:border-box; }
     body { margin:0; background:var(--bg); color:var(--ink); }
-    button,input,select { font:inherit; }
+    button,input,select,textarea { font:inherit; }
     button { cursor:pointer; }
     button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible { outline:3px solid #9fcbb1; outline-offset:2px; }
     .app { display:grid; grid-template-columns:234px minmax(0,1fr); min-height:100vh; }
@@ -19,38 +23,42 @@
     .nav button { border:0; background:transparent; color:#55665c; display:flex; align-items:center; gap:11px; text-align:left; width:100%; padding:12px 13px; border-radius:12px; font-size:13px; font-weight:700; }
     .nav button:hover,.nav button.active { background:#dfece1; color:var(--green); }
     .nav .ico { width:20px; text-align:center; font-size:17px; }
+    .nav .count { margin-left:auto; background:var(--gold-soft); color:#936319; border-radius:99px; font-size:10px; padding:2px 7px; }
     .side-bottom { margin-top:auto; padding:14px 12px; border-top:1px solid #dae4da; }
     .side-bottom .small { margin-top:7px; }
     .side-dot { display:inline-block; width:8px; height:8px; border-radius:50%; background:#62a779; margin-right:5px; }
     .page { padding:28px clamp(22px,3vw,46px) 46px; min-width:0; }
-    .head { display:flex; align-items:flex-start; justify-content:space-between; gap:20px; margin-bottom:26px; }
+    .head { display:flex; align-items:flex-start; justify-content:space-between; gap:20px; margin-bottom:22px; }
     .eyebrow { color:var(--green); font-size:11px; font-weight:800; letter-spacing:.12em; text-transform:uppercase; margin:0 0 8px; }
-    h1 { font-size:clamp(26px,2.6vw,36px); line-height:1.2; letter-spacing:-.055em; margin:0 0 7px; }
-    h2 { font-size:19px; line-height:1.25; letter-spacing:-.035em; margin:0; }
+    h1 { font-size:clamp(26px,2.6vw,34px); line-height:1.2; letter-spacing:-.055em; margin:0 0 7px; }
+    h2 { font-size:18px; line-height:1.25; letter-spacing:-.035em; margin:0; }
     h3 { font-size:14px; margin:0; letter-spacing:-.015em; }
     p { line-height:1.55; }
     .subtitle,.small { color:var(--muted); font-size:13px; line-height:1.5; }
-    .subtitle { margin:0; }
+    .subtitle { margin:0; max-width:760px; }
     .small { font-size:12px; }
-    .btn { border:1px solid var(--line); border-radius:10px; background:#fff; color:var(--ink); min-height:38px; padding:8px 13px; font-weight:700; font-size:12px; display:inline-flex; align-items:center; justify-content:center; gap:7px; text-decoration:none; }
+    .src { font-family:ui-monospace,Consolas,monospace; font-size:11px; color:#5f6f66; word-break:break-all; }
+    .btn { border:1px solid var(--line); border-radius:10px; background:#fff; color:var(--ink); min-height:36px; padding:7px 12px; font-weight:700; font-size:12px; display:inline-flex; align-items:center; justify-content:center; gap:7px; text-decoration:none; }
     .btn:hover { border-color:#a4c5ad; background:#f9fcfa; }
     .btn.primary { background:var(--green); border-color:var(--green); color:#fff; }
     .btn.primary:hover { background:#194f3b; }
     .btn.ghost { border-color:transparent; background:transparent; color:var(--green); }
     .btn.selected { background:var(--green-soft); border-color:#b9d6c0; color:var(--green); }
-    .actions { display:flex; gap:8px; flex-wrap:wrap; }
+    .btn[disabled] { opacity:.55; cursor:not-allowed; }
+    .actions { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
     .stats { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; margin-bottom:16px; }
     .stat,.panel { background:var(--paper); border:1px solid var(--line); border-radius:16px; box-shadow:var(--shadow); }
-    .stat { padding:17px 18px; min-height:112px; }
+    .stat { padding:16px 18px; min-height:104px; }
     .stat .label,.label { font-size:11px; font-weight:800; color:var(--muted); }
-    .stat .value { font-size:27px; font-weight:800; letter-spacing:-.06em; margin:9px 0 2px; }
+    .stat .value { font-size:26px; font-weight:800; letter-spacing:-.06em; margin:8px 0 2px; }
     .stat .hint { color:var(--muted); font-size:11px; }
-    .dashboard { display:grid; grid-template-columns:minmax(0,1fr) 296px; gap:16px; }
+    .dashboard { display:grid; grid-template-columns:minmax(0,1fr) 310px; gap:16px; }
     .panel { overflow:hidden; }
-    .panel-head { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:19px 20px 13px; }
+    .panel-head { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:18px 20px 12px; }
     .panel-head .small { margin:4px 0 0; }
+    .panel-body { padding:0 20px 18px; }
     .graph-area { min-width:0; }
-    .graph-stage { position:relative; height:clamp(420px,47vw,600px); background:radial-gradient(circle at 50% 46%,#f3faf4 0%,#f8fbf7 45%,#fff 100%); border-top:1px solid #eff3ef; border-bottom:1px solid #eff3ef; }
+    .graph-stage { position:relative; height:clamp(420px,46vw,580px); background:radial-gradient(circle at 50% 46%,#f3faf4 0%,#f8fbf7 45%,#fff 100%); border-top:1px solid #eff3ef; border-bottom:1px solid #eff3ef; }
     canvas { display:block; width:100%; height:100%; touch-action:none; cursor:grab; }
     canvas.dragging { cursor:grabbing; }
     .graph-tools { position:absolute; right:14px; top:14px; display:flex; gap:6px; }
@@ -59,137 +67,245 @@
     .graph-footer { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:16px; padding:15px 20px 18px; }
     .legend { display:flex; align-items:center; gap:12px; flex-wrap:wrap; color:var(--muted); font-size:11px; }
     .swatch { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:5px; }
-    .time { display:flex; align-items:center; gap:9px; min-width:240px; }
-    .time input { width:140px; accent-color:var(--green); }
-    .time strong { min-width:47px; font-size:12px; }
+    .swatch.ring { background:#fff!important; border:2px dashed var(--gold); }
+    .time { display:flex; align-items:center; gap:9px; min-width:260px; }
+    .time input { width:150px; accent-color:var(--green); }
+    .time strong { min-width:78px; font-size:12px; }
     .detail { display:grid; align-content:start; gap:16px; }
     .detail .panel { box-shadow:none; }
-    .detail-body { padding:0 20px 19px; }
-    .detail-title { font-size:22px; font-weight:800; letter-spacing:-.045em; margin:1px 0 8px; }
-    .badge { display:inline-flex; align-items:center; background:var(--green-soft); color:var(--green); padding:5px 9px; border-radius:99px; font-size:11px; font-weight:800; }
+    .detail-title { font-size:21px; font-weight:800; letter-spacing:-.045em; margin:1px 0 8px; }
+    .badge { display:inline-flex; align-items:center; background:var(--green-soft); color:var(--green); padding:4px 9px; border-radius:99px; font-size:11px; font-weight:800; white-space:nowrap; }
     .badge.gold { background:var(--gold-soft); color:#936319; }
     .badge.gray { background:#eef2ee; color:#68766b; }
-    .evidence { border-left:3px solid #c9dccd; padding:4px 0 4px 12px; margin:15px 0 0; color:#4d6154; font-size:12px; line-height:1.55; }
-    .info-list { display:grid; gap:12px; }
+    .badge.red { background:var(--red-soft); color:var(--red); }
+    .badge.blue { background:#e8eff5; color:#3f6280; }
+    .evidence { display:grid; gap:8px; margin-top:12px; }
+    .evidence div { border-left:3px solid #c9dccd; padding:3px 0 3px 10px; font-size:12px; line-height:1.5; color:#4d6154; }
+    .evidence div.relapse { border-color:#e2a593; }
+    .info-list { display:grid; gap:11px; }
     .info-row { display:flex; justify-content:space-between; align-items:center; gap:10px; font-size:12px; }
     .info-row span { color:var(--muted); }
     .info-row strong { text-align:right; }
-    .overview-row { display:grid; grid-template-columns:1fr 1fr; gap:16px; margin-top:16px; }
-    .overview-row .panel { padding:18px 20px; }
-    .meter { height:7px; border-radius:9px; background:#e8eee8; overflow:hidden; margin:10px 0 6px; }
-    .meter span { display:block; height:100%; background:var(--green); border-radius:9px; }
+    .two { display:grid; grid-template-columns:1fr 1fr; gap:16px; margin-top:16px; }
     .row { display:flex; justify-content:space-between; align-items:center; gap:10px; }
     .stack { display:grid; gap:12px; }
-    .list-card { padding:16px 18px; border:1px solid var(--line); border-radius:13px; background:#fff; }
-    .list-card p { margin:5px 0 0; }
-    .form { max-width:700px; display:grid; gap:15px; }
+    .cand { padding:15px 17px; border:1px solid var(--line); border-radius:13px; background:#fff; display:grid; gap:8px; }
+    .cand.dim { opacity:.6; }
+    .cand .quote { border-left:3px solid #9fc2aa; padding:2px 0 2px 11px; font-size:13px; line-height:1.5; color:#33453b; }
+    .cand .meta { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+    .cand select { min-height:32px; border:1px solid var(--line); border-radius:8px; padding:4px 8px; font-size:12px; background:#fff; }
+    .route { font-size:12px; color:#40584a; background:#f4f8f4; border-radius:9px; padding:7px 10px; }
+    .form { max-width:760px; display:grid; gap:15px; }
     .form .panel { padding:20px; box-shadow:none; }
     .field { display:grid; gap:7px; margin-top:14px; }
     .field label { font-size:12px; font-weight:800; }
-    .field input,.field select { width:100%; min-height:42px; border:1px solid var(--line); border-radius:9px; padding:9px 12px; background:#fff; color:var(--ink); }
+    .field input,.field select { width:100%; min-height:40px; border:1px solid var(--line); border-radius:9px; padding:8px 12px; background:#fff; color:var(--ink); }
     .field-grid { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
-    .toggle { display:flex; align-items:center; gap:9px; font-size:12px; padding:9px 0; }
+    .toggle { display:flex; align-items:center; gap:9px; font-size:12px; padding:8px 0; }
     .toggle input { width:17px; height:17px; accent-color:var(--green); }
     .pair-code { font-size:32px; font-weight:850; letter-spacing:.1em; margin:12px 0; }
-    .timeline { display:grid; gap:12px; max-width:750px; }
-    .timeline .list-card { display:grid; grid-template-columns:70px 1fr auto; align-items:center; gap:14px; }
-    .timeline .day { color:var(--green); font-size:12px; font-weight:800; }
     .notice { color:#756142; background:#fff8e9; border:1px solid #f0e5cb; border-radius:11px; padding:11px 13px; font-size:12px; line-height:1.5; }
-    .hidden { display:none!important; }
+    .list { display:grid; gap:8px; margin:10px 0 0; padding:0; list-style:none; }
+    .list li { font-size:13px; line-height:1.45; padding:9px 11px; border:1px solid var(--line); border-radius:10px; background:#fff; display:flex; justify-content:space-between; gap:10px; }
+    table { width:100%; border-collapse:collapse; font-size:12px; }
+    th,td { text-align:left; padding:8px 6px; border-bottom:1px solid var(--line); vertical-align:top; }
+    th { color:var(--muted); font-weight:800; font-size:11px; }
+    pre { margin:10px 0 0; background:#f6f8f5; border:1px solid var(--line); border-radius:11px; padding:13px; font-size:11.5px; line-height:1.55; white-space:pre-wrap; max-height:380px; overflow:auto; }
     @media(max-width:1150px) { .dashboard { grid-template-columns:minmax(0,1fr); } .detail { grid-template-columns:1fr 1fr; } .stats { grid-template-columns:repeat(2,minmax(0,1fr)); } }
-    @media(max-width:760px) { .app { display:block; } aside { padding:12px 15px; flex-direction:row; align-items:center; justify-content:space-between; gap:12px; } .brand { padding:0; white-space:nowrap; } .nav { display:flex; overflow:auto; gap:1px; } .nav button { width:auto; white-space:nowrap; padding:9px; } .nav .ico,.side-bottom { display:none; } .page { padding:22px 16px 35px; } .head { align-items:flex-start; } .head .actions { display:none; } .detail,.overview-row { grid-template-columns:1fr; } .graph-stage { height:470px; } }
-    @media(max-width:480px) { .brand { font-size:0; } .brand-icon { font-size:19px; } .nav button { font-size:11px; } .stats { gap:8px; } .stat { padding:14px; min-height:95px; } .stat .value { font-size:23px; } .field-grid { grid-template-columns:1fr; } .graph-stage { height:410px; } .graph-footer { align-items:flex-start; } .timeline .list-card { grid-template-columns:1fr; gap:5px; } }
+    @media(max-width:760px) { .app { display:block; } aside { padding:12px 15px; flex-direction:row; align-items:center; justify-content:space-between; gap:12px; } .brand { padding:0; white-space:nowrap; } .nav { display:flex; overflow:auto; gap:1px; } .nav button { width:auto; white-space:nowrap; padding:9px; } .nav .ico,.side-bottom { display:none; } .page { padding:22px 16px 35px; } .head .actions { display:none; } .detail,.two { grid-template-columns:1fr; } .graph-stage { height:470px; } }
+    @media(max-width:480px) { .brand { font-size:0; } .brand-icon { font-size:19px; } .nav button { font-size:11px; } .stats { gap:8px; } .stat { padding:13px; min-height:92px; } .stat .value { font-size:22px; } .field-grid { grid-template-columns:1fr; } .graph-stage { height:410px; } }
   </style>
 </head>
 <body>
   <div class="app">
     <aside>
-      <div class="brand"><span class="brand-icon">↗</span> 목표 비서</div>
+      <div class="brand"><span class="brand-icon">↗</span> Ingestudy</div>
       <nav class="nav" aria-label="대시보드 메뉴">
-        <button type="button" data-view="overview" class="active"><span class="ico">▦</span>개요</button>
-        <button type="button" data-view="graph"><span class="ico">◇</span>학습 그래프</button>
-        <button type="button" data-view="history"><span class="ico">◷</span>학습 기록</button>
-        <button type="button" data-view="devices"><span class="ico">▣</span>기기 연결</button>
-        <button type="button" data-view="settings"><span class="ico">⚙</span>설정</button>
+        <button type="button" data-view="today" class="active"><span class="ico">▤</span>오늘<span class="count" id="cand-count"></span></button>
+        <button type="button" data-view="map"><span class="ico">◇</span>지도</button>
+        <button type="button" data-view="weekly"><span class="ico">▦</span>주간 정리</button>
+        <button type="button" data-view="devices"><span class="ico">▣</span>기기</button>
+        <button type="button" data-view="settings"><span class="ico">⚙</span>설정·자료 연결</button>
       </nav>
-      <div class="side-bottom"><div class="small"><span class="side-dot"></span> 로컬 PC · 데모</div><div class="small">볼트: <strong>obsidian</strong><br>현재 자료를 실제로 읽지는 않습니다.</div></div>
+      <div class="side-bottom"><div class="small"><span class="side-dot"></span> 로컬 PC · 데모</div><div class="small">볼트: 읽기 전용 · <code>projects/</code>·<code>wiki/</code>만<br>이 화면은 실제로 읽지 않습니다.</div></div>
     </aside>
     <div id="content" class="page"></div>
   </div>
   <script>
     (()=>{
-      const KEY='vibe-learning-dashboard-v1';
-      const defaults={view:'overview',day:14,selected:'goal',yaw:-.42,pitch:.17,zoom:1,panX:0,panY:0,nodePositions:{},showRecords:true,showSuggestions:true,minutes:'5분',reminder:'21:00',device:false,vault:'<볼트 경로>'};
+      const KEY='ingestudy-ingest-proto-v02';
+
+      // ── 합성 예시 데이터 ─────────────────────────────────────────────
+      // 사건 루프가 볼트 월별 기록에서 뽑은 막힘(Incident)과 학습 후보 (명세 4.1, 5장 A)
+      const CLASSES=['개념 부족','도구 사용법','절차 누락','환경 문제','결정 대기'];
+      const CANDIDATES=[
+        {id:'i1',cls:'도구 사용법',conf:.86,repeat:[{date:'2026-11-27',project:'demo-shop'},{date:'2026-12-03',project:'notes-sync'}],quote:'git worktree 두 곳에서 같은 stash 목록을 쓰는 줄 몰라 다른 작업의 변경이 섞였다.',src:'projects/notes-sync/작업 방식 메모/2026-12.md',concept:'git worktree 기초'},
+        {id:'i2',cls:'개념 부족',conf:.78,repeat:[{date:'2026-12-02',project:'demo-shop'}],quote:'API 응답 타입이 둘로 갈리는 곳을 좁히지 못하고 any로 덮었다.',src:'projects/demo-shop/해결된 이슈/2026-12.md',concept:'타입 좁히기'},
+        {id:'i3',cls:'절차 누락',conf:.81,repeat:[{date:'2026-12-04',project:'demo-shop'}],quote:'PR을 올린 뒤에야 타입 검사를 안 돌린 걸 알았다. CI에서 실패.',src:'projects/demo-shop/작업 방식 메모/2026-12.md',concept:'PR 전 build·typecheck·test 확인'},
+        {id:'i4',cls:'결정 대기',conf:.72,repeat:[{date:'2026-12-03',project:'notes-sync'}],quote:'대상 사용자(혼자 쓰기 / 팀 공유)를 정하지 않아 설정 화면 우선순위를 못 정했다.',src:'projects/notes-sync/결정 로그/2026-12.md',concept:'대상 사용자 결정'},
+        {id:'i5',cls:'환경 문제',conf:.9,repeat:[{date:'2026-12-01',project:'demo-shop'}],quote:'Windows에서 경로 구분자 때문에 경로 비교 테스트가 실패했다. 위키에 해결 패턴 있음.',src:'wiki/해결 패턴/데모-경로-구분자.md',concept:'경로 구분자'},
+        {id:'i6',cls:'개념 부족',conf:.41,repeat:[{date:'2026-12-04',project:'notes-sync'}],quote:'동기화 충돌이 CRDT 문제인지 (확인 필요) — 원인이 아직 확인되지 않음.',src:'projects/notes-sync/작업 방식 메모/2026-12.md',concept:'동기화 충돌 원인',unverified:true}
+      ];
+      const ROUTE={
+        '개념 부족':'학습 후보로 보냄 → 다음 배치에서 카드 생성',
+        '도구 사용법':'학습 후보로 보냄 → 다음 배치에서 카드 생성',
+        '절차 누락':'스킬 후보 제안으로 보냄 → 주간 요약의 회고·남은 과제에 담음',
+        '환경 문제':'위키 해결 패턴이 있으면 간격 반복 대상으로만 둠',
+        '결정 대기':'결정 카드 후보 → 학습보다 먼저 "결정할 차례"를 보여 줌(하루 1장 이하)'
+      };
+
+      // 지식 지도: 실제 기록 날짜만 쓴다(명세 5장 G). 미래 계획(Day N 커리큘럼)은 그리지 않는다.
+      const GOAL={id:'goal',name:'바이브 코딩 효율 높이기',type:'goal',x:0,y:0,z:0,description:'활성 목표(예시). 비중·하위 분야는 "목표"에서 사용자가 고칩니다.'};
+      const DOMAINS=[
+        {id:'context',name:'컨텍스트 관리',x:-210,y:55,z:-85},
+        {id:'verify',name:'검증 루프',x:-170,y:-95,z:110},
+        {id:'tooling',name:'도구 사용법',x:205,y:-80,z:105},
+        {id:'lang',name:'언어 기초',x:200,y:65,z:-85},
+        {id:'env',name:'환경',x:20,y:-170,z:-60}
+      ];
+      // status 시점: learned(학습함) → understood(이해 확인) → applied(적용 확인) → relapse(다시 막힘)
+      const CONCEPTS=[
+        {id:'handoff',parent:'context',name:'세션 인수인계',x:-320,y:120,z:-30,learned:'2026-11-28',understood:'2026-11-28',applied:'2026-12-01',relapse:'2026-12-06',description:'다음 세션에 목표·결정·관련 파일·완료 기준을 넘깁니다.'},
+        {id:'scope',parent:'context',name:'한 요청에 한 작업',x:-310,y:-15,z:-140,learned:'2026-12-03',understood:null,applied:null,relapse:null,description:'한 요청에서 바꿀 영역과 완료 기준을 제한합니다.'},
+        {id:'criteria',parent:'verify',name:'완료 기준 먼저',x:-300,y:-170,z:170,learned:'2026-11-29',understood:'2026-11-29',applied:'2026-12-05',relapse:null,description:'작업 전에 무엇을 확인하면 끝인지 정합니다.'},
+        {id:'worktree',parent:'tooling',name:'git worktree 기초',x:320,y:-150,z:160,learned:null,understood:null,applied:null,relapse:null,description:'워크트리마다 무엇이 공유되고 무엇이 분리되는지.'},
+        {id:'narrowing',parent:'lang',name:'타입 좁히기',x:310,y:130,z:-10,learned:null,understood:null,applied:null,relapse:null,description:'분기 안에서 타입을 좁혀 any를 피합니다.'},
+        {id:'winpath',parent:'env',name:'경로 구분자',x:60,y:-260,z:-120,learned:'2026-11-25',understood:'2026-11-30',applied:null,relapse:null,description:'위키 해결 패턴에서 온 간격 반복 대상.'}
+      ];
+      // 근거(Incident·카드·문제 결과·task·세션) — 모두 실제로 기록된 날짜를 가진다
+      const EVIDENCE=[
+        {id:'e1',parent:'criteria',kind:'막힘',date:'2026-11-24',text:'demo-shop: AI가 완료라고 했지만 모바일에서 버튼이 잘림',src:'projects/demo-shop/작업 방식 메모/2026-11.md'},
+        {id:'e2',parent:'winpath',kind:'위키 패턴',date:'2026-11-25',text:'경로 구분자 해결 패턴에서 간격 반복 문항 생성',src:'wiki/해결 패턴/데모-경로-구분자.md'},
+        {id:'e3',parent:'handoff',kind:'막힘',date:'2026-11-26',text:'demo-shop: 새 세션에서 결정 재설명에 30분',src:'projects/demo-shop/작업 방식 메모/2026-11.md'},
+        {id:'e4',parent:'criteria',kind:'막힘',date:'2026-11-27',text:'notes-sync: 확인 범위를 몰라 같은 수정을 세 번 되돌림 (반복)',src:'projects/notes-sync/해결된 이슈/2026-11.md'},
+        {id:'e5',parent:'worktree',kind:'막힘',date:'2026-11-27',text:'demo-shop: worktree 간 stash가 섞임',src:'projects/demo-shop/작업 방식 메모/2026-11.md'},
+        {id:'e6',parent:'handoff',kind:'카드·문제',date:'2026-11-28',text:'카드 학습 · 서술형 4/4 충족',src:'앱 기록'},
+        {id:'e7',parent:'criteria',kind:'카드·문제',date:'2026-11-29',text:'카드 학습 · 서술형 3/3 충족',src:'앱 기록'},
+        {id:'e8',parent:'winpath',kind:'카드·문제',date:'2026-11-30',text:'간격 반복 정답',src:'앱 기록'},
+        {id:'e9',parent:'handoff',kind:'적용 확인',date:'2026-12-01',text:'task 회수: 4줄 인수인계로 세션 시작, 결과 붙임',src:'앱 기록 · 사용자 확인'},
+        {id:'e10',parent:'narrowing',kind:'막힘',date:'2026-12-02',text:'demo-shop: 응답 타입을 any로 덮음',src:'projects/demo-shop/해결된 이슈/2026-12.md'},
+        {id:'e11',parent:'scope',kind:'카드·문제',date:'2026-12-03',text:'카드 학습 · 서술형 2/3 충족(부분 1)',src:'앱 기록'},
+        {id:'e12',parent:'worktree',kind:'막힘',date:'2026-12-03',text:'notes-sync: worktree 간 stash가 섞임 (반복)',src:'projects/notes-sync/작업 방식 메모/2026-12.md'},
+        {id:'e13',parent:'criteria',kind:'적용 확인',date:'2026-12-05',text:'세션 요약에 완료 기준 적용이 나타남(AI 판정 + 사용자 확인)',src:'projects/demo-shop/세션/2026-12.md'},
+        {id:'e14',parent:'handoff',kind:'다시 막힘',date:'2026-12-06',text:'notes-sync: 인수인계 없이 새 세션을 열어 결정을 다시 설명',src:'projects/notes-sync/작업 방식 메모/2026-12.md'}
+      ];
+      // 추천 노드: 계획이 아니라 근거에서 나온 제안. 날짜 슬라이더와 무관하게 따로 표시
+      const SUGGESTIONS=[
+        {id:'s1',parent:'worktree',name:'추천: worktree 기초',x:400,y:-210,z:220,description:'서로 다른 세션에서 2회 반복된 막힘 → 단발 팁 대신 기초 개념 학습 제안.'},
+        {id:'s2',parent:'handoff',name:'추천: 인수인계 다시',x:-410,y:190,z:20,description:'적용 확인 뒤 다시 막힘 → 쉬운 예시 카드로 다시 내고, 스킬 후보로 올릴지 주간 정리에서 검토.'}
+      ];
+      const SAME_INCIDENT=[['handoff','scope']]; // "같은 막힘에서 나옴" 관계선
+      const DATES=[...new Set(EVIDENCE.map(e=>e.date))].sort();
+      const TODAY='2026-12-06';
+
+      const defaults={view:'today',dateIdx:DATES.length-1,selected:'goal',yaw:-.42,pitch:.17,zoom:1,panX:0,panY:0,nodePositions:{},showEvidence:true,showSuggestions:true,decisions:{},classes:{},skillPick:{p1:true,p2:false},submitted:false,device:true,minutes:'5분',reminder:'21:00',runner:'claude -p',dailyCap:20,prebuilt:6,vault:'<볼트 경로>',neighbor:{devmemoir:false,postgen:false}};
       let state={...defaults};
-      try {const saved=JSON.parse(localStorage.getItem(KEY)||'null');if(saved&&typeof saved==='object')state={...defaults,...saved};} catch {}
+      try{const saved=JSON.parse(localStorage.getItem(KEY)||'null');if(saved&&typeof saved==='object')state={...defaults,...saved};}catch{}
+      if(state.dateIdx>=DATES.length)state.dateIdx=DATES.length-1;
       const content=document.getElementById('content');
-      const domains=[
-        {id:'context',name:'컨텍스트 관리',x:-210,y:50,z:-85,description:'AI가 프로젝트의 결정과 현재 작업을 이어받도록 맥락을 정리합니다.'},
-        {id:'tokens',name:'토큰 효율',x:200,y:60,z:-85,description:'필요한 자료와 범위를 골라 더 명확한 요청을 만듭니다.'},
-        {id:'loop',name:'검증 루프',x:-175,y:-92,z:110,description:'작은 변경을 실행하고 결과를 확인하는 반복을 만듭니다.'},
-        {id:'skills',name:'도구·스킬',x:210,y:-75,z:105,description:'반복 작업을 도구와 절차로 재사용합니다.'}
-      ];
-      const concepts=[
-        {id:'handoff',parent:'context',name:'세션 인수인계',x:-310,y:115,z:-35,day:2,practice:8,description:'다음 세션에 목표·결정·관련 파일·완료 기준을 넘깁니다.'},
-        {id:'scope',parent:'context',name:'작업 범위',x:-315,y:-18,z:-135,day:5,practice:12,description:'한 요청에서 바꿀 영역과 완료 기준을 제한합니다.'},
-        {id:'memory',parent:'context',name:'프로젝트 메모',x:-105,y:138,z:-140,day:17,practice:25,description:'반복해서 필요한 프로젝트 맥락을 구조화합니다.'},
-        {id:'prompt',parent:'tokens',name:'요청 구체화',x:310,y:128,z:-10,day:3,practice:10,description:'하나의 작업과 대상 파일, 확인 방법을 명시합니다.'},
-        {id:'budget',parent:'tokens',name:'자료 선별',x:305,y:-15,z:-130,day:11,practice:18,description:'현재 작업에 필요한 자료만 AI에게 전달합니다.'},
-        {id:'model',parent:'tokens',name:'모델 선택',x:95,y:160,z:-105,day:25,practice:31,description:'작업 난이도에 맞게 도구를 고릅니다.'},
-        {id:'criteria',parent:'loop',name:'완료 기준',x:-300,y:-170,z:175,day:6,practice:13,description:'작업 전에 무엇을 확인할지 정합니다.'},
-        {id:'ui',parent:'loop',name:'화면 확인',x:-85,y:-185,z:165,day:13,practice:20,description:'UI 변경을 실제 화면에서 검증합니다.'},
-        {id:'tests',parent:'loop',name:'자동 확인',x:-205,y:-25,z:245,day:27,practice:33,description:'반복 확인을 테스트로 옮깁니다.'},
-        {id:'skill',parent:'skills',name:'반복 작업 스킬',x:315,y:-155,z:165,day:14,practice:22,description:'반복한 절차를 입력·단계·확인 기준으로 묶습니다.'},
-        {id:'harness',parent:'skills',name:'하네스 구성',x:98,y:-175,z:190,day:29,practice:35,description:'에이전트가 작업할 규칙과 검증 경계를 설계합니다.'},
-        {id:'orca',parent:'skills',name:'Orca 관제',x:280,y:5,z:235,day:32,practice:38,description:'여러 작업의 실행과 상태를 관제합니다.'}
-      ];
-      const records=[
-        {id:'r1',parent:'handoff',name:'세션 메모 학습',x:-385,y:165,z:18,day:2,kind:'문제 통과',description:'새 세션에 전달할 정보를 고르는 문제를 풀었습니다.'},
-        {id:'r2',parent:'scope',name:'작업 범위 적용',x:-390,y:-65,z:-155,day:12,kind:'실행 기록',description:'UI 수정 요청에 대상 파일과 완료 기준을 적었습니다.'},
-        {id:'r3',parent:'prompt',name:'요청 구체화 문제',x:390,y:178,z:42,day:3,kind:'문제 통과',description:'모호한 요청을 한 작업으로 나누는 문제를 풀었습니다.'},
-        {id:'r4',parent:'criteria',name:'확인 기준 작성',x:-390,y:-235,z:220,day:13,kind:'실행 기록',description:'UI 변경 후 확인할 화면과 조건을 기록했습니다.'},
-        {id:'r5',parent:'skill',name:'스킬 초안',x:390,y:-218,z:215,day:21,kind:'실행 기록',description:'반복한 UI 확인 절차를 스킬 초안으로 정리했습니다.'}
-      ];
-      const suggestions=[
-        {id:'s1',parent:'memory',name:'다음: 맥락 템플릿',x:-60,y:215,z:-172,unlock:14,description:'세션 인수인계와 작업 범위를 배웠다면 재사용할 프로젝트 메모를 설계해보세요.'},
-        {id:'s2',parent:'budget',name:'다음: 자료 선별',x:385,y:-52,z:-170,unlock:7,description:'요청 구체화 다음에는 필요한 파일만 전달하는 방법을 익혀보세요.'},
-        {id:'s3',parent:'ui',name:'다음: 화면 확인',x:-45,y:-240,z:210,unlock:14,description:'완료 기준을 정했다면 실제 모바일 화면에서 결과를 확인해보세요.'},
-        {id:'s4',parent:'harness',name:'다음: 하네스',x:68,y:-230,z:255,unlock:21,description:'반복 작업 스킬을 익힌 뒤 작업 규칙과 검증 경계를 설계해보세요.'}
-      ];
-      const all=[{id:'goal',name:'바이브 코딩 효율적으로 하기',type:'goal',x:0,y:0,z:0,description:'학습의 최상위 목표입니다. 분야에서 개념과 기록으로 이어집니다.'},...domains.map(n=>({...n,type:'domain'})),...concepts.map(n=>({...n,type:'concept'})),...records.map(n=>({...n,type:'record'})),...suggestions.map(n=>({...n,type:'suggestion'}))];
-      for(const n of all){n.home={x:n.x,y:n.y,z:n.z};n.vx=0;n.vy=0;n.vz=0;const saved=state.nodePositions?.[n.id];if(saved&&['x','y','z'].every(k=>Number.isFinite(saved[k]))){n.x=saved.x;n.y=saved.y;n.z=saved.z;n.home={x:n.x,y:n.y,z:n.z};}}
-      const byId=Object.fromEntries(all.map(n=>[n.id,n]));
       const safe=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
       const save=()=>localStorage.setItem(KEY,JSON.stringify(state));
-      const conceptsAt=()=>concepts.filter(n=>n.day<=state.day);
-      const practicesAt=()=>concepts.filter(n=>n.practice<=state.day);
-      const recordsAt=()=>records.filter(n=>n.day<=state.day);
-      const nodeStatus=n=>n.type==='concept'?(n.practice<=state.day?'적용 기록 있음':n.day<=state.day?'학습함':'학습 전'):n.type==='record'?'학습 근거':n.type==='suggestion'?'다음 추천':n.type==='domain'?'학습 분야':'최상위 목표';
-      const button=(label,action,extra='')=>`<button type="button" class="btn ${extra}" data-action="${action}">${label}</button>`;
-      function head(title,subtitle,actions=''){return `<div class="head"><div><div class="eyebrow">LOCAL LEARNING COMPANION · PROTOTYPE</div><h1>${title}</h1><p class="subtitle">${subtitle}</p></div><div class="actions">${actions}</div></div>`;}
-      function nav(){document.querySelectorAll('[data-view]').forEach(b=>b.classList.toggle('active',b.dataset.view===state.view));}
-      function stats(){return `<div class="stats"><div class="stat"><div class="label">탐색한 개념</div><div class="value">${conceptsAt().length}<span class="small"> / ${concepts.length}</span></div><div class="hint">계획된 개념 중 학습 기록</div></div><div class="stat"><div class="label">적용한 개념</div><div class="value">${practicesAt().length}</div><div class="hint">실행 기록으로 확인됨</div></div><div class="stat"><div class="label">학습 근거</div><div class="value">${recordsAt().length}</div><div class="hint">문제·실행 기록</div></div><div class="stat"><div class="label">다음 추천</div><div class="value">${suggestions.filter(n=>n.unlock<=state.day).length}</div><div class="hint">현재 진도에 따른 제안</div></div></div>`;}
-      function graphView(){return `${head(state.view==='overview'?'내 학습의 큰 그림':'학습 그래프','목표에서 분야·개념·학습 기록으로 이어지는 관계를 탐색합니다.',`<a class="btn" href="vibe-learning-flow.html">폰 학습 화면 보기 ↗</a>`)}${state.view==='overview'?stats():''}<div class="dashboard"><section class="panel graph-area"><div class="panel-head"><div><h2>3D 지식 그래프</h2><p class="small">왼쪽 드래그: 이동·노드 이동 · 오른쪽 드래그: 회전 · 휠: 확대</p></div><div class="actions">${button(state.showRecords?'기록 표시':'기록 숨김','records',state.showRecords?'selected':'')}${button(state.showSuggestions?'추천 표시':'추천 숨김','suggestions',state.showSuggestions?'selected':'')}</div></div><div class="graph-stage"><canvas id="graph" role="img" aria-label="목표와 학습 분야, 개념, 학습 기록을 연결한 회전 가능한 3D 그래프"></canvas><div class="graph-tools">${button('↶','rotateLeft')}${button('↷','rotateRight')}${button('초기 시점','resetCamera')}</div><div class="graph-tip">진한 초록: 학습 · 큰 원: 분야 · 금색: 다음 추천</div></div><div class="graph-footer"><div class="legend"><span><i class="swatch" style="background:#1d6349"></i>학습한 개념</span><span><i class="swatch" style="background:#5a7d99"></i>적용 기록</span><span><i class="swatch" style="background:#b98536"></i>다음 추천</span><span><i class="swatch" style="background:#b9c9bd"></i>학습 전</span></div><div class="time"><label class="small" for="day-range">시간</label><input id="day-range" type="range" min="1" max="35" value="${state.day}" aria-label="학습 일차"><strong>Day ${state.day}</strong></div></div></section><div class="detail"><section class="panel" id="node-detail"></section><section class="panel"><div class="panel-head"><div><h2>학습 자료 연결</h2><p class="small">실제 볼트 연결 전의 예시입니다.</p></div></div><div class="detail-body info-list"><div class="info-row"><span>기본 자료</span><strong>Obsidian 볼트</strong></div><div class="info-row"><span>현재 목표</span><strong>바이브 코딩 효율</strong></div><div class="info-row"><span>학습 기록</span><strong>별도 앱 데이터</strong></div><div class="info-row"><span>폰 학습</span><strong>${state.device?'연결됨 · 데모':'미연결 · 데모'}</strong></div></div></section></div></div>${state.view==='overview'?overviewBottom():''}`;}
-      function overviewBottom(){const counts=domains.map(d=>({name:d.name,learned:concepts.filter(n=>n.parent===d.id&&n.day<=state.day).length,total:concepts.filter(n=>n.parent===d.id).length}));return `<div class="overview-row"><section class="panel"><div class="row"><h2>분야별 학습</h2><span class="small">학습한 개념 / 계획된 개념</span></div><div class="stack" style="margin-top:15px">${counts.map(c=>`<div><div class="row"><h3>${c.name}</h3><span class="small">${c.learned} / ${c.total}</span></div><div class="meter"><span style="width:${c.learned/c.total*100}%"></span></div></div>`).join('')}</div></section><section class="panel"><div class="row"><h2>다음에 알면 좋은 것</h2>${button('그래프에서 보기','showNext','ghost')}</div><div class="stack" style="margin-top:15px">${suggestions.filter(s=>s.unlock<=state.day).slice(0,2).map(s=>`<div class="list-card"><strong>${s.name.replace('다음: ','')}</strong><p class="small">${s.description}</p></div>`).join('')||'<p class="small">학습을 이어가면 추천이 열립니다.</p>'}</div></section></div>`;}
-      function detail(){const n=byId[state.selected]||byId.goal;let badgeClass=n.type==='suggestion'?'gold':n.type==='concept'&&n.day>state.day?'gray':'';let evidence=n.type==='concept'?(n.day<=state.day?`Day ${n.day}에 학습${n.practice<=state.day?`, Day ${n.practice}에 적용 기록`:', 적용 기록은 아직 없음'}`:`Day ${n.day}에 학습 예정`):n.type==='domain'?`${concepts.filter(x=>x.parent===n.id&&x.day<=state.day).length} / ${concepts.filter(x=>x.parent===n.id).length}개 개념 학습`:n.type==='record'?`Day ${n.day} · ${n.kind}`:n.type==='suggestion'?`Day ${n.unlock}부터 추천 후보`:'목표를 분야와 학습 기록에 연결';return `<div class="panel-head"><div><h2>선택한 노드</h2><p class="small">그래프의 노드를 눌러 살펴보세요.</p></div></div><div class="detail-body"><span class="badge ${badgeClass}">${nodeStatus(n)}</span><div class="detail-title">${safe(n.name)}</div><p class="small">${safe(n.description)}</p><div class="evidence"><strong>표시 근거</strong><br>${safe(evidence)}</div>${n.parent?`<div class="small" style="margin-top:15px">연결: ${safe(byId[n.parent].name)}</div>`:''}</div>`;}
-      function historyView(){return `${head('학습 기록','문제 답과 실행 기록은 학습을 보여주는 근거입니다. 완료 수만으로 실력을 단정하지 않습니다.')}${stats()}<div class="timeline">${recordsAt().length?recordsAt().slice().reverse().map(r=>`<div class="list-card"><div class="day">DAY ${r.day}</div><div><h3>${r.name}</h3><p class="small">${r.description}</p></div><span class="badge">${r.kind}</span></div>`).join(''):'<div class="list-card"><p class="small">이 시점에는 아직 학습 기록이 없습니다. 그래프의 시간 슬라이더를 이동해보세요.</p></div>'}</div>`;}
-      function devicesView(){return `${head('폰 학습 연결','PC에서 자료와 학습 계획을 관리하고, 폰 브라우저에서 학습과 피드백을 진행합니다.') }<div class="form"><section class="panel"><div class="row"><h2>페어링 상태</h2><span class="badge ${state.device?'':'gray'}">${state.device?'연결됨 · 데모':'대기 · 데모'}</span></div><p class="small">실제 제품에서는 PC에서 QR을 만들고 폰이 스캔하면 PC에서 승인합니다. 아래 버튼은 화면 흐름만 시뮬레이션합니다.</p><div class="pair-code">4821</div><div class="actions">${button(state.device?'데모 연결 해제':'데모 연결 승인','pair','primary')}<a class="btn" href="vibe-learning-flow.html">폰 화면 열기 ↗</a></div></section><div class="notice">이 HTML 파일은 실제 QR, 로컬 서버, 푸시 알림, 기기 간 동기화를 실행하지 않습니다.</div></div>`;}
-      function settingsView(){return `${head('학습 설정','목표, 학습 분량, 자료 범위를 PC에서 한눈에 조정합니다.') }<div class="form"><section class="panel"><h2>학습 계획</h2><div class="field"><label for="goal">최상위 목표</label><input id="goal" value="바이브 코딩 효율적으로 하기" readonly></div><div class="field-grid"><div class="field"><label for="minutes">하루 학습량</label><select id="minutes"><option ${state.minutes==='5분'?'selected':''}>5분</option><option ${state.minutes==='10분'?'selected':''}>10분</option><option ${state.minutes==='15분'?'selected':''}>15분</option></select></div><div class="field"><label for="reminder">학습 알림 시간 · 데모</label><input id="reminder" type="time" value="${safe(state.reminder)}"></div></div><label class="toggle"><input id="records-toggle" type="checkbox" ${state.showRecords?'checked':''}> 그래프에 학습 기록 노드 표시</label><label class="toggle"><input id="suggestions-toggle" type="checkbox" ${state.showSuggestions?'checked':''}> 그래프에 다음 추천 노드 표시</label></section><section class="panel"><h2>자료 연결</h2><div class="field"><label for="vault">Obsidian 볼트 경로 · 데모</label><input id="vault" value="${safe(state.vault)}"></div><p class="small">현재 볼트의 프로젝트·위키 자료를 참고하는 구상입니다. 학습 기록은 앱 데이터로 분리하며, 이 화면은 파일을 읽거나 수정하지 않습니다.</p></section><div class="notice">설정 값은 이 브라우저에만 저장됩니다. 실제 PC 앱의 폰 연결·알림·볼트 읽기는 별도 구현이 필요합니다.</div></div>`;}
-      function render(){nav();content.innerHTML=state.view==='overview'||state.view==='graph'?graphView():state.view==='history'?historyView():state.view==='devices'?devicesView():settingsView();if(state.view==='overview'||state.view==='graph'){document.getElementById('node-detail').innerHTML=detail();setupCanvas();}}
+      const button=(label,action,extra='',data='')=>`<button type="button" class="btn ${extra}" data-action="${action}" ${data}>${label}</button>`;
+      const cur=()=>DATES[state.dateIdx];
+      const md=d=>d.slice(5);
+      const clsOf=c=>state.classes[c.id]||c.cls;
+
+      // 상태 5단계: 학습 전 / 학습함 / 이해 확인 / 적용 확인 / 다시 막힘 (명세 5장 G)
+      const STATUS_COLORS={'학습 전':'#b9c9bd','학습함':'#7fb48f','이해 확인':'#2c6954','적용 확인':'#5a7d99','다시 막힘':'#c0583f'};
+      const STATUS_BADGE={'학습 전':'gray','학습함':'','이해 확인':'','적용 확인':'blue','다시 막힘':'red'};
+      function conceptStatus(c,d=cur()){if(c.relapse&&c.relapse<=d)return '다시 막힘';if(c.applied&&c.applied<=d)return '적용 확인';if(c.understood&&c.understood<=d)return '이해 확인';if(c.learned&&c.learned<=d)return '학습함';return '학습 전';}
+      const firstSeen=c=>EVIDENCE.filter(e=>e.parent===c.id).map(e=>e.date).sort()[0];
+
+      const all=[GOAL,...DOMAINS.map(n=>({...n,type:'domain',parent:'goal'})),...CONCEPTS.map(n=>({...n,type:'concept'})),...EVIDENCE.map((n,i)=>{const p=CONCEPTS.find(c=>c.id===n.parent);const a=i*2.399;return {...n,type:'evidence',name:n.kind,x:p.x+Math.cos(a)*85,y:p.y+Math.sin(a)*70,z:p.z+Math.sin(a*1.7)*60};}),...SUGGESTIONS.map(n=>({...n,type:'suggestion'}))];
+      for(const n of all){n.home={x:n.x,y:n.y,z:n.z};n.vx=0;n.vy=0;n.vz=0;const saved=state.nodePositions?.[n.id];if(saved&&['x','y','z'].every(k=>Number.isFinite(saved[k]))){n.x=saved.x;n.y=saved.y;n.z=saved.z;n.home={x:n.x,y:n.y,z:n.z};}}
+      const byId=Object.fromEntries(all.map(n=>[n.id,n]));
+
+      function head(title,subtitle,actions=''){return `<div class="head"><div><div class="eyebrow">INGESTUDY · /ingest · PROTOTYPE</div><h1>${title}</h1><p class="subtitle">${subtitle}</p></div><div class="actions">${actions}</div></div>`;}
+      function nav(){document.querySelectorAll('[data-view]').forEach(b=>b.classList.toggle('active',b.dataset.view===state.view));const open=CANDIDATES.filter(c=>!state.decisions[c.id]).length;document.getElementById('cand-count').textContent=open?String(open):'';}
+
+      // ── 오늘: 학습 후보 대기열 (명세 8장) ─────────────────────────────
+      function todayView(){
+        const open=CANDIDATES.filter(c=>!state.decisions[c.id]);
+        const decided=CANDIDATES.filter(c=>state.decisions[c.id]);
+        const statusLabel={adopt:'채택',hold:'보류',drop:'버림'};
+        const candCard=c=>{const cls=clsOf(c),d=state.decisions[c.id],rep=c.repeat.length>1;return `<div class="cand ${d&&d!=='adopt'?'dim':''}"><div class="row"><div class="meta"><span class="badge ${cls==='결정 대기'?'gold':cls==='절차 누락'?'blue':cls==='환경 문제'?'gray':''}">${safe(cls)}</span>${rep?`<span class="badge red">반복 ${c.repeat.length}회 · 서로 다른 세션 → 기초 개념 학습 제안</span>`:''}${c.unverified?'<span class="badge gray">(확인 필요) · 확정 사실로 가르치지 않음</span>':''}<span class="small">신뢰도 ${Math.round(c.conf*100)}%</span></div>${d?`<span class="badge ${d==='adopt'?'':'gray'}">${statusLabel[d]}</span>`:''}</div><div class="quote">“${safe(c.quote)}”</div><div class="small">${c.repeat.map(r=>`${md(r.date)} ${safe(r.project)}`).join(' · ')} · <span class="src">${safe(c.src)}</span> <a class="btn ghost" href="#" data-action="openNote" aria-disabled="true">원 노트 열기 ↗</a></div><div class="route">→ ${safe(ROUTE[cls])}${cls==='개념 부족'||cls==='도구 사용법'?` · 개념: <strong>${safe(c.concept)}</strong>`:''}</div>${d?`<div class="actions">${button('되돌리기','undo','',`data-id="${c.id}"`)}</div>`:`<div class="actions">${button('채택','adopt','primary',`data-id="${c.id}"`)}${button('보류','hold','',`data-id="${c.id}"`)}${button('버림','drop','',`data-id="${c.id}"`)}<label class="small" style="margin-left:auto">분류 고치기 <select data-cls="${c.id}">${CLASSES.map(x=>`<option ${x===cls?'selected':''}>${x}</option>`).join('')}</select></label></div>`}</div>`;};
+        const adopted=decided.filter(c=>state.decisions[c.id]==='adopt').length;
+        return `${head('오늘','사건 루프가 볼트 월별 기록에서 뽑은 막힘과 학습 후보입니다. 분류는 AI 제안이며, 고친 분류는 다음 분류의 예시로 씁니다.',`<a class="btn" href="vibe-learning-flow.html">폰 학습 화면 보기 ↗</a>`)}
+        <div class="stats"><div class="stat"><div class="label">새 학습 후보</div><div class="value">${open.length}</div><div class="hint">채택 ${adopted} · 처리 ${decided.length}</div></div><div class="stat"><div class="label">미리 만든 카드</div><div class="value">${state.prebuilt}<span class="small"> 장</span></div><div class="hint">폰에 보낸 대기열 · 피드백 시 다시 만듦</div></div><div class="stat"><div class="label">오늘 AI 호출</div><div class="value">4<span class="small"> / ${state.dailyCap}</span></div><div class="hint">${safe(state.runner)} · 분류 3 · 평가 1</div></div><div class="stat"><div class="label">폰</div><div class="value" style="font-size:18px;margin-top:14px">${state.device?'연결됨':'미연결'}</div><div class="hint">마지막 접속 ${state.device?'12-06 08:12':'—'} · 데모</div></div></div>
+        <div class="dashboard"><section class="panel"><div class="panel-head"><div><h2>학습 후보 대기열</h2><p class="small">마지막 읽기 12-06 07:00 · 바뀐 파일 3개만 처리(증분) · 카드 생성은 하루 1회 배치</p></div></div><div class="panel-body stack">${open.map(candCard).join('')||'<p class="small">새 후보가 없습니다.</p>'}${decided.length?`<h3 style="margin-top:6px">처리함</h3>${decided.map(candCard).join('')}`:''}</div></section>
+        <div class="detail"><section class="panel"><div class="panel-head"><div><h2>결정할 차례</h2><p class="small">학습보다 결정이 먼저 필요한 목표 (하루 1장 이하)</p></div></div><div class="panel-body"><span class="badge gold">결정 카드</span><div class="detail-title" style="font-size:17px;margin-top:8px">notes-sync 대상 사용자</div><p class="small">혼자 쓰기 / 팀 공유 중 무엇이 먼저인가요? 결정은 앱이 하지 않고, 돕는 질문만 드립니다.</p><ul class="list"><li>지난 4주 세션에서 팀 기능을 요청받은 적이 있나요?</li><li>설정 화면 작업 중 이 결정 때문에 멈춘 횟수: 2</li></ul></div></section><section class="panel"><div class="panel-head"><div><h2>오늘 카드 상태</h2></div></div><div class="panel-body info-list"><div class="info-row"><span>폰에서 학습</span><strong>1장 · 완료 기준 먼저</strong></div><div class="info-row"><span>평가 대기</span><strong>0</strong></div><div class="info-row"><span>회수할 task</span><strong>1</strong></div><div class="info-row"><span>다음 배치</span><strong>내일 06:00</strong></div></div></section></div></div>`;
+      }
+
+      // ── 지도 (명세 5장 G) ──────────────────────────────────────────
+      function stats(){const counts=Object.fromEntries(Object.keys(STATUS_COLORS).map(k=>[k,0]));CONCEPTS.filter(c=>firstSeen(c)<=cur()).forEach(c=>counts[conceptStatus(c)]++);return `<div class="stats"><div class="stat"><div class="label">학습함 · 이해 확인</div><div class="value">${counts['학습함']+counts['이해 확인']}</div><div class="hint">카드·문제 결과 근거</div></div><div class="stat"><div class="label">적용 확인</div><div class="value">${counts['적용 확인']}</div><div class="hint">task 회수·세션 요약·직접 표시</div></div><div class="stat"><div class="label">다시 막힘</div><div class="value" style="color:${counts['다시 막힘']?'var(--red)':'inherit'}">${counts['다시 막힘']}</div><div class="hint">학습 뒤 같은 유형 막힘 재발</div></div><div class="stat"><div class="label">학습 전 (막힘만 있음)</div><div class="value">${counts['학습 전']}</div><div class="hint">후보 대기열에서 채택 대기</div></div></div>`;}
+      function mapView(){return `${head('지식 지도','목표 → 분야 → 개념 → 근거. 시간 슬라이더는 실제로 기록된 날짜만 지나가며, 미래 계획은 그리지 않습니다. 추천 노드는 점선으로 따로 표시합니다.')}${stats()}<div class="dashboard"><section class="panel graph-area"><div class="panel-head"><div><h2>3D 지식 지도</h2><p class="small">왼쪽 드래그: 이동·노드 이동 · 오른쪽 드래그: 회전 · 휠: 확대</p></div><div class="actions">${button(state.showEvidence?'근거 표시':'근거 숨김','evidence',state.showEvidence?'selected':'')}${button(state.showSuggestions?'추천 표시':'추천 숨김','suggestions',state.showSuggestions?'selected':'')}</div></div><div class="graph-stage"><canvas id="graph" role="img" aria-label="목표, 분야, 개념, 근거 기록을 연결한 회전 가능한 3D 지식 지도"></canvas><div class="graph-tools">${button('↶','rotateLeft')}${button('↷','rotateRight')}${button('초기 시점','resetCamera')}</div><div class="graph-tip">빨강: 다시 막힘 · 파랑: 적용 확인 · 점선 금색: 추천(계획 아님)</div></div><div class="graph-footer"><div class="legend">${Object.entries(STATUS_COLORS).map(([k,v])=>`<span><i class="swatch" style="background:${v}"></i>${k}</span>`).join('')}<span><i class="swatch ring"></i>추천</span></div><div class="time"><label class="small" for="date-range">기록 날짜</label><input id="date-range" type="range" min="0" max="${DATES.length-1}" value="${state.dateIdx}" aria-label="기록 날짜"><strong>${cur()}</strong></div></div></section><div class="detail"><section class="panel" id="node-detail"></section><section class="panel"><div class="panel-head"><div><h2>2D 목록</h2><p class="small">노드가 많을 때 함께 보는 목록</p></div></div><div class="panel-body"><ul class="list">${CONCEPTS.filter(c=>firstSeen(c)<=cur()).map(c=>{const s=conceptStatus(c);return `<li><button type="button" class="btn ghost" style="padding:0;min-height:0" data-select="${c.id}">${safe(c.name)}</button><span class="badge ${STATUS_BADGE[s]}">${s}</span></li>`;}).join('')}</ul></div></section></div></div>`;}
+      function detail(){const n=byId[state.selected]||GOAL;let badge='',body='';
+        if(n.type==='concept'){const s=conceptStatus(n);badge=`<span class="badge ${STATUS_BADGE[s]}">${s}</span>`;const ev=EVIDENCE.filter(e=>e.parent===n.id&&e.date<=cur());body=`<div class="evidence">${ev.map(e=>`<div class="${e.kind==='다시 막힘'?'relapse':''}"><strong>${md(e.date)} · ${safe(e.kind)}</strong><br>${safe(e.text)}<br><span class="src">${safe(e.src)}</span></div>`).join('')||'<div>이 날짜까지 근거 없음</div>'}</div>`;}
+        else if(n.type==='evidence'){badge=`<span class="badge ${n.kind==='다시 막힘'?'red':n.kind==='적용 확인'?'blue':'gray'}">${safe(n.kind)}</span>`;body=`<p class="small">${md(n.date)} · ${safe(n.text)}</p><div class="src">${safe(n.src)}</div>`;}
+        else if(n.type==='suggestion'){badge='<span class="badge gold">추천 · 계획 아님</span>';}
+        else if(n.type==='domain'){badge='<span class="badge gray">분야</span>';const cs=CONCEPTS.filter(c=>c.parent===n.id&&firstSeen(c)<=cur());body=`<p class="small">${cs.map(c=>`${safe(c.name)}: ${conceptStatus(c)}`).join('<br>')||'아직 근거 없음'}</p>`;}
+        else badge='<span class="badge">활성 목표</span>';
+        return `<div class="panel-head"><div><h2>선택한 노드</h2><p class="small">지도의 노드를 눌러 근거를 살펴보세요.</p></div></div><div class="panel-body">${badge}<div class="detail-title">${safe(n.name)}</div>${n.description?`<p class="small">${safe(n.description)}</p>`:''}${body}${n.type==='concept'||n.type==='evidence'?`<div class="actions" style="margin-top:12px"><a class="btn" href="#" data-action="openNote" aria-disabled="true">원 노트 열기 (obsidian://) ↗</a></div>`:''}</div>`;}
+
+      // ── 주간 정리 (명세 4.3, 10장, 12장) ─────────────────────────────
+      function weeklyView(){
+        const wk=CONCEPTS;const learned=wk.filter(c=>c.learned&&c.learned>='2026-11-30');const applied=wk.filter(c=>c.applied&&c.applied>='2026-11-30');const relapsed=wk.filter(c=>c.relapse&&c.relapse>='2026-11-30');
+        const skills=[{id:'p1',text:'PR 전 build·typecheck·test 확인 절차',from:'절차 누락 · demo-shop 12-04'},{id:'p2',text:'새 세션 첫 메시지 4줄 인수인계 템플릿',from:'세션 인수인계 · 다시 막힘 12-06'}];
+        const picked=skills.filter(s=>state.skillPick[s.id]);
+        const summary=`---
+date: 2026-12-06
+project: ingestudy
+source: ingestudy-app
+title: 주간 학습 요약 2026-11-30 ~ 12-06 (예시)
+---
+
+## 목표
+이번 주 학습 정리와 다음 주 조정.
+
+## 결정 사항
+없음
+
+## 산출물
+- 학습한 개념: ${learned.map(c=>c.name).join(', ')||'없음'}
+- 적용 확인: ${applied.map(c=>c.name).join(', ')||'없음'}
+
+## 남은 과제
+${picked.map(s=>`- 스킬 후보 제안: ${s.text} (${s.from})`).join('\n')||'없음'}
+
+## 이슈
+- 다시 막힘: ${relapsed.map(c=>c.name).join(', ')||'없음'}
+
+## 작업 방식 회고
+- 완료 기준을 먼저 적은 세션에서 되돌림이 줄었다(예시).
+
+(합성 예시 — 실제 요약은 볼트 세션 요약 양식 전 필드를 채움)`;
+        return `${head('주간 정리','약 20분. 이번 주 배운 것·적용 확인·다시 막힌 것을 보고, AI 지시로 올릴 절차를 고른 뒤, 주간 학습 요약을 확인해 볼트에 1건 제출합니다.')}
+        <div class="stats"><div class="stat"><div class="label">학습한 날</div><div class="value">5<span class="small"> / 7일</span></div><div class="hint">이어 하기 2회 · 연속 출석 배지 없음</div></div><div class="stat"><div class="label">다시 막힘 비율</div><div class="value">1<span class="small"> / 3 개념</span></div><div class="hint">핵심 지표 · 4주 추세는 3단계</div></div><div class="stat"><div class="label">평가 이의</div><div class="value">1</div><div class="hint">"충족" 뒤 다시 막힘 1건</div></div><div class="stat"><div class="label">세션 효율</div><div class="value" style="font-size:18px;margin-top:14px">추세만</div><div class="hint">토큰 집계 읽기만 · 인과 단정 안 함</div></div></div>
+        <div class="two" style="margin-top:0"><section class="panel"><div class="panel-head"><h2>이번 주</h2></div><div class="panel-body"><table><thead><tr><th>개념</th><th>상태</th><th>근거</th></tr></thead><tbody>${wk.filter(c=>c.learned||c.relapse).map(c=>{const s=conceptStatus(c,TODAY);const last=EVIDENCE.filter(e=>e.parent===c.id).slice(-1)[0];return `<tr><td>${safe(c.name)}</td><td><span class="badge ${STATUS_BADGE[s]}">${s}</span></td><td class="small">${md(last.date)} ${safe(last.kind)}</td></tr>`;}).join('')}</tbody></table></div></section>
+        <section class="panel"><div class="panel-head"><div><h2>AI 지시로 올릴 절차</h2><p class="small">앱은 볼트를 고치지 않고, 고른 것을 요약의 남은 과제에 담아 사서 흐름에 맡깁니다.</p></div></div><div class="panel-body">${skills.map(s=>`<label class="toggle"><input type="checkbox" data-skill="${s.id}" ${state.skillPick[s.id]?'checked':''}> <span><strong>${safe(s.text)}</strong><br><span class="small">${safe(s.from)}</span></span></label>`).join('')}</div></section></div>
+        <section class="panel" style="margin-top:16px"><div class="panel-head"><div><h2>주간 학습 요약 미리보기</h2><p class="small">사람이 확인한 뒤 볼트 MCP <code>vault_submit_summary</code>로 <code>raw/inbox/</code>에 1건만 제출합니다. 일상 학습 이벤트·카드·답변은 넣지 않습니다.</p></div><span class="badge ${state.submitted?'':'gray'}">${state.submitted?'제출함 · 데모':'미제출'}</span></div><div class="panel-body"><pre>${safe(summary)}</pre><div class="actions" style="margin-top:12px">${button(state.submitted?'제출 기록 되돌리기 · 데모':'확인했고 제출 · 데모','submit',state.submitted?'':'primary')}<span class="small">이 화면은 실제로 제출하지 않습니다.</span></div></div></section>`;
+      }
+
+      function devicesView(){return `${head('기기','PC가 데이터·어댑터·AI 실행 주체이고, 폰은 학습·피드백 화면입니다.')}<div class="form"><section class="panel"><div class="row"><h2>페어링</h2><span class="badge ${state.device?'':'gray'}">${state.device?'승인됨 · 데모':'대기 · 데모'}</span></div><p class="small">PC가 일회성 QR/코드를 발급 → 폰 연결 → PC에서 승인 → 기기별 토큰. 기기마다 해제할 수 있습니다.</p><div class="pair-code">4821</div><div class="actions">${button(state.device?'기기 해제 · 데모':'연결 승인 · 데모','pair','primary')}<a class="btn" href="vibe-learning-flow.html">폰 화면 열기 ↗</a></div><table style="margin-top:14px"><thead><tr><th>기기</th><th>상태</th><th>마지막 접속</th></tr></thead><tbody><tr><td>내 폰 (예시)</td><td>${state.device?'승인됨':'해제됨'}</td><td>${state.device?'12-06 08:12 · 같은 공유기':'—'}</td></tr></tbody></table></section><div class="notice">이 HTML 파일은 실제 QR, 로컬 서버, 푸시 알림, 기기 간 동기화를 실행하지 않습니다. 집 밖 접속(개인 VPN)은 2단계 범위입니다.</div></div>`;}
+      function settingsView(){return `${head('설정 · 자료 연결','학습량·알림·AI 실행과, 볼트에서 읽을 범위를 정합니다.')}<div class="form"><section class="panel"><h2>학습</h2><div class="field-grid"><div class="field"><label for="minutes">하루 학습량</label><select id="minutes">${['5분','10분','15분'].map(v=>`<option ${state.minutes===v?'selected':''}>${v}</option>`).join('')}</select></div><div class="field"><label for="reminder">알림 시간 · 데모</label><input id="reminder" type="time" value="${safe(state.reminder)}"></div></div></section><section class="panel"><h2>AI 실행 (학습 작업자)</h2><div class="field-grid"><div class="field"><label for="runner">실행 도구</label><select id="runner">${['claude -p','codex exec'].map(v=>`<option ${state.runner===v?'selected':''}>${v}</option>`).join('')}</select></div><div class="field"><label for="cap">하루 호출 상한</label><input id="cap" type="number" min="1" max="200" value="${state.dailyCap}"></div><div class="field"><label for="prebuilt">미리 만들 카드 수</label><select id="prebuilt">${[5,6,7].map(v=>`<option ${state.prebuilt===v?'selected':''}>${v}</option>`).join('')}</select></div></div><p class="small">한도에 걸리거나 호출이 실패하면 다음 배치로 미루고 화면에 알립니다. API 키는 쓰지 않습니다.</p></section><section class="panel"><h2>자료 연결</h2><div class="field"><label for="vault">볼트 경로 · 데모</label><input id="vault" value="${safe(state.vault)}"></div><ul class="list"><li>읽는 범위<span><code>projects/</code> · <code>wiki/</code> 의 <code>.md</code>만 (읽기 전용)</span></li><li>읽지 않음<span><code>raw/</code> · <code>reviews/</code> · 숨김 폴더</span></li><li>쓰기<span>주간 요약 1건 제출만 (사람 확인 뒤)</span></li><li>마지막 읽은 시각<span>12-06 07:00 · 오류 없음 (예시)</span></li></ul><label class="toggle"><input type="checkbox" data-neighbor="devmemoir" ${state.neighbor.devmemoir?'checked':''}> 이웃 프로젝트 입력: DevMemoir (후보, 미결정)</label><label class="toggle"><input type="checkbox" data-neighbor="postgen" ${state.neighbor.postgen?'checked':''}> 이웃 프로젝트 입력: PostGen (볼트 글감 단계에 맡김)</label></section><div class="notice">설정 값은 이 브라우저에만 저장됩니다. 이 화면은 볼트를 읽거나 쓰지 않습니다.</div></div>`;}
+
+      function render(){nav();content.innerHTML=state.view==='today'?todayView():state.view==='map'?mapView():state.view==='weekly'?weeklyView():state.view==='devices'?devicesView():settingsView();if(state.view==='map'){document.getElementById('node-detail').innerHTML=detail();setupCanvas();}}
+
+      // ── 3D 지도 그리기 ─────────────────────────────────────────────
       let canvas,ctx,hit=[],drag=null,canvasObserver=null,raf=0,motion=0;
-      const visible=n=>n.type==='record'?(state.showRecords&&n.day<=state.day):n.type==='suggestion'?(state.showSuggestions&&n.unlock<=state.day):true;
+      function visible(n){if(n.type==='goal'||n.type==='domain')return true;if(n.type==='concept')return firstSeen(n)<=cur();if(n.type==='evidence')return state.showEvidence&&n.date<=cur();if(n.type==='suggestion')return state.showSuggestions&&visible(byId[n.parent]);return false;}
       function project(n,w,h){const cy=Math.cos(state.yaw),sy=Math.sin(state.yaw),cp=Math.cos(state.pitch),sp=Math.sin(state.pitch);const x=n.x*cy-n.z*sy,z=n.x*sy+n.z*cy,y=n.y*cp-z*sp,depth=n.y*sp+z*cp;const scale=520/(700-depth)*state.zoom;return {x:w/2+state.panX+x*scale,y:h/2+state.panY-y*scale,z:depth,scale};}
-      function colors(n){if(n.type==='goal')return ['#123f30','#ffffff'];if(n.type==='domain')return ['#438069','#ffffff'];if(n.type==='record')return ['#5a7d99','#ffffff'];if(n.type==='suggestion')return ['#b98536','#ffffff'];if(n.practice<=state.day)return ['#2c6954','#ffffff'];if(n.day<=state.day)return ['#65a87a','#ffffff'];return ['#b9c9bd','#34483c'];}
-      function graphEdges(){return [...domains.map(n=>['goal',n.id]),...concepts.map(n=>[n.parent,n.id]),...records.filter(visible).map(n=>[n.parent,n.id]),...suggestions.filter(visible).map(n=>[n.parent,n.id])];}
+      function fill(n){if(n.type==='goal')return '#123f30';if(n.type==='domain')return '#438069';if(n.type==='suggestion')return '#ffffff';if(n.type==='evidence')return n.kind==='다시 막힘'?'#d98b74':n.kind==='적용 확인'?'#8eaac0':n.kind==='막힘'?'#d9b98a':'#a9bdb0';return STATUS_COLORS[conceptStatus(n)];}
+      function graphEdges(){return [...all.filter(n=>n.parent&&n.type!=='goal').map(n=>[n.parent,n.id,n.type==='suggestion'?'dash':'tree']),...SAME_INCIDENT.map(([a,b])=>[a,b,'same'])];}
       function pickNode(x,y){return hit.filter(p=>Math.hypot(p.x-x,p.y-y)<=p.r).sort((a,b)=>b.z-a.z)[0]||null;}
       function stepPhysics(){const nodes=all.filter(visible),forces=Object.fromEntries(nodes.map(n=>[n.id,{x:0,y:0,z:0}]));for(let i=0;i<nodes.length;i++)for(let j=i+1;j<nodes.length;j++){const a=nodes[i],b=nodes[j],dx=b.x-a.x,dy=b.y-a.y,dz=b.z-a.z,d=Math.max(1,Math.hypot(dx,dy,dz));if(d>145)continue;const f=(145-d)*.0015/d;for(const k of ['x','y','z']){const delta=(b[k]-a[k])*f;forces[a.id][k]-=delta;forces[b.id][k]+=delta;}}
-        for(const [aId,bId] of graphEdges()){const a=byId[aId],b=byId[bId];if(!forces[aId]||!forces[bId])continue;const dx=b.x-a.x,dy=b.y-a.y,dz=b.z-a.z,d=Math.max(1,Math.hypot(dx,dy,dz)),rest=Math.hypot(b.home.x-a.home.x,b.home.y-a.home.y,b.home.z-a.home.z)*.92,f=(d-rest)*.0018/d;for(const k of ['x','y','z']){const delta=(b[k]-a[k])*f;forces[aId][k]+=delta;forces[bId][k]-=delta;}}
+        for(const [aId,bId,kind] of graphEdges()){if(kind==='same')continue;const a=byId[aId],b=byId[bId];if(!forces[aId]||!forces[bId])continue;const dx=b.x-a.x,dy=b.y-a.y,dz=b.z-a.z,d=Math.max(1,Math.hypot(dx,dy,dz)),rest=Math.hypot(b.home.x-a.home.x,b.home.y-a.home.y,b.home.z-a.home.z)*.92,f=(d-rest)*.0018/d;for(const k of ['x','y','z']){const delta=(b[k]-a[k])*f;forces[aId][k]+=delta;forces[bId][k]-=delta;}}
         let activity=0;for(const n of nodes){if(drag?.mode==='node'&&drag.id===n.id)continue;for(const k of ['x','y','z']){n[`v${k}`]=(n[`v${k}`]+forces[n.id][k]+(n.home[k]-n[k])*.0007)*.88;n[k]+=n[`v${k}`];activity+=Math.abs(n[`v${k}`]);}}return activity;}
       function animate(){raf=0;if(!canvas?.isConnected)return;const activity=stepPhysics();draw();if(motion>0)motion--;if(motion>0||activity>.12||drag?.mode==='node')raf=requestAnimationFrame(animate);}
       function wake(frames=100){motion=Math.max(motion,frames);if(!raf)raf=requestAnimationFrame(animate);}
-      function draw(){if(!canvas||!canvas.isConnected)return;const rect=canvas.getBoundingClientRect(),dpr=Math.min(devicePixelRatio||1,2),w=rect.width,h=rect.height;canvas.width=Math.round(w*dpr);canvas.height=Math.round(h*dpr);ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h);const nodes=all.filter(visible),pos=Object.fromEntries(nodes.map(n=>[n.id,project(n,w,h)]));const selected=byId[state.selected]||byId.goal;const related=new Set([selected.id,selected.parent,...all.filter(n=>n.parent===selected.id).map(n=>n.id)]);
-        const edges=[];domains.forEach(n=>edges.push(['goal',n.id]));concepts.forEach(n=>edges.push([n.parent,n.id]));records.filter(visible).forEach(n=>edges.push([n.parent,n.id]));suggestions.filter(visible).forEach(n=>edges.push([n.parent,n.id]));edges.sort((a,b)=>((pos[a[0]]?.z||0)+(pos[a[1]]?.z||0))-((pos[b[0]]?.z||0)+(pos[b[1]]?.z||0)));for(const [a,b] of edges){if(!pos[a]||!pos[b])continue;const active=related.has(a)&&related.has(b);ctx.beginPath();ctx.moveTo(pos[a].x,pos[a].y);ctx.lineTo(pos[b].x,pos[b].y);ctx.strokeStyle=active?'rgba(39,105,72,.48)':'rgba(124,159,132,.20)';ctx.lineWidth=active?1.8:1;ctx.stroke();}
-        hit=[];nodes.sort((a,b)=>pos[a.id].z-pos[b.id].z).forEach(n=>{const p=pos[n.id],base=n.type==='goal'?17:n.type==='domain'?14:n.type==='concept'?9:7,r=Math.max(5,base*p.scale),[fill,text]=colors(n),isSelected=state.selected===n.id;ctx.beginPath();ctx.arc(p.x,p.y,r+(isSelected?5:0),0,Math.PI*2);ctx.fillStyle=isSelected?'rgba(29,99,73,.15)':'rgba(255,255,255,.75)';ctx.fill();ctx.beginPath();ctx.arc(p.x,p.y,r,0,Math.PI*2);ctx.fillStyle=fill;ctx.fill();if(n.type==='suggestion'){ctx.strokeStyle='#fff';ctx.lineWidth=2;ctx.stroke();}if(isSelected){ctx.strokeStyle='#205f48';ctx.lineWidth=2;ctx.stroke();}const showLabel=n.type==='goal'||n.type==='domain'||isSelected||(state.view==='graph'&&n.type==='concept'&&n.day<=state.day);if(showLabel){ctx.font=`${n.type==='goal'||n.type==='domain'?'700':'600'} ${n.type==='goal'?13:11}px system-ui,sans-serif`;ctx.textAlign='center';ctx.textBaseline='top';const label=n.name.length>15?n.name.slice(0,14)+'…':n.name;let tx=Math.max(50,Math.min(w-50,p.x));ctx.fillStyle='#23392c';ctx.fillText(label,tx,p.y+r+5);}hit.push({id:n.id,x:p.x,y:p.y,r:Math.max(17,r+7),z:p.z});});
+      function draw(){if(!canvas||!canvas.isConnected)return;const rect=canvas.getBoundingClientRect(),dpr=Math.min(devicePixelRatio||1,2),w=rect.width,h=rect.height;canvas.width=Math.round(w*dpr);canvas.height=Math.round(h*dpr);ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h);const nodes=all.filter(visible),pos=Object.fromEntries(nodes.map(n=>[n.id,project(n,w,h)]));const selected=byId[state.selected]||GOAL;const related=new Set([selected.id,selected.parent,...all.filter(n=>n.parent===selected.id).map(n=>n.id)]);
+        const edges=graphEdges().filter(([a,b])=>pos[a]&&pos[b]);edges.sort((a,b)=>(pos[a[0]].z+pos[a[1]].z)-(pos[b[0]].z+pos[b[1]].z));for(const [a,b,kind] of edges){const active=related.has(a)&&related.has(b);ctx.beginPath();ctx.setLineDash(kind==='tree'?[]:[5,5]);ctx.moveTo(pos[a].x,pos[a].y);ctx.lineTo(pos[b].x,pos[b].y);ctx.strokeStyle=kind==='same'?'rgba(192,88,63,.45)':kind==='dash'?'rgba(185,133,54,.55)':active?'rgba(39,105,72,.48)':'rgba(124,159,132,.22)';ctx.lineWidth=active||kind==='same'?1.6:1;ctx.stroke();}ctx.setLineDash([]);
+        hit=[];nodes.sort((a,b)=>pos[a.id].z-pos[b.id].z).forEach(n=>{const p=pos[n.id],base=n.type==='goal'?17:n.type==='domain'?14:n.type==='concept'?10:n.type==='suggestion'?8:6,r=Math.max(4,base*p.scale),isSelected=state.selected===n.id;ctx.beginPath();ctx.arc(p.x,p.y,r+(isSelected?5:0),0,Math.PI*2);ctx.fillStyle=isSelected?'rgba(29,99,73,.15)':'rgba(255,255,255,.75)';ctx.fill();ctx.beginPath();ctx.arc(p.x,p.y,r,0,Math.PI*2);ctx.fillStyle=fill(n);ctx.fill();if(n.type==='suggestion'){ctx.setLineDash([3,3]);ctx.strokeStyle='#b98536';ctx.lineWidth=2;ctx.stroke();ctx.setLineDash([]);}if(isSelected){ctx.strokeStyle='#205f48';ctx.lineWidth=2;ctx.stroke();}const showLabel=n.type==='goal'||n.type==='domain'||n.type==='concept'||isSelected;if(showLabel){ctx.font=`${n.type==='goal'||n.type==='domain'?'700':'600'} ${n.type==='goal'?13:11}px system-ui,sans-serif`;ctx.textAlign='center';ctx.textBaseline='top';const label=n.name.length>15?n.name.slice(0,14)+'…':n.name;const tx=Math.max(50,Math.min(w-50,p.x));ctx.fillStyle=n.type==='concept'&&conceptStatus(n)==='다시 막힘'?'#8c3b27':'#23392c';ctx.fillText(label,tx,p.y+r+5);}hit.push({id:n.id,x:p.x,y:p.y,r:Math.max(14,r+6),z:p.z});});
       }
       function setupCanvas(){
         if(canvasObserver)canvasObserver.disconnect();
@@ -227,9 +343,40 @@
         canvas.addEventListener('wheel',e=>{e.preventDefault();state.zoom=Math.max(.65,Math.min(1.8,state.zoom+(e.deltaY<0?.08:-.08)));save();draw();},{passive:false});
         wake(120);
       }
-      document.addEventListener('click',e=>{const v=e.target.closest('[data-view]');if(v){state.view=v.dataset.view;save();render();return;}const a=e.target.closest('[data-action]');if(!a)return;switch(a.dataset.action){case 'records':state.showRecords=!state.showRecords;break;case 'suggestions':state.showSuggestions=!state.showSuggestions;break;case 'rotateLeft':state.yaw-=.25;break;case 'rotateRight':state.yaw+=.25;break;case 'resetCamera':state.yaw=defaults.yaw;state.pitch=defaults.pitch;state.zoom=1;state.panX=0;state.panY=0;break;case 'showNext':state.selected=suggestions.find(n=>n.unlock<=state.day)?.id||'goal';state.view='graph';break;case 'pair':state.device=!state.device;break;}save();render();});
-      document.addEventListener('input',e=>{if(e.target.id==='day-range'){state.day=Number(e.target.value);e.target.nextElementSibling.textContent=`Day ${state.day}`;draw();}if(e.target.id==='vault')state.vault=e.target.value;});
-      document.addEventListener('change',e=>{if(e.target.id==='day-range'){save();render();return;}if(e.target.id==='minutes')state.minutes=e.target.value;if(e.target.id==='reminder')state.reminder=e.target.value;if(e.target.id==='records-toggle')state.showRecords=e.target.checked;if(e.target.id==='suggestions-toggle')state.showSuggestions=e.target.checked;save();});
+
+      document.addEventListener('click',e=>{
+        const v=e.target.closest('[data-view]');if(v){state.view=v.dataset.view;save();render();return;}
+        const sel=e.target.closest('[data-select]');if(sel){state.selected=sel.dataset.select;save();document.getElementById('node-detail').innerHTML=detail();draw();return;}
+        const a=e.target.closest('[data-action]');if(!a)return;
+        const id=a.dataset.id;
+        switch(a.dataset.action){
+          case 'adopt':case 'hold':case 'drop':state.decisions[id]=a.dataset.action;break;
+          case 'undo':delete state.decisions[id];break;
+          case 'openNote':e.preventDefault();alert('데모: 실제 제품은 obsidian:// 링크로 원 노트를 엽니다. 이 화면은 볼트에 접근하지 않습니다.');return;
+          case 'evidence':state.showEvidence=!state.showEvidence;break;
+          case 'suggestions':state.showSuggestions=!state.showSuggestions;break;
+          case 'rotateLeft':state.yaw-=.25;break;
+          case 'rotateRight':state.yaw+=.25;break;
+          case 'resetCamera':state.yaw=defaults.yaw;state.pitch=defaults.pitch;state.zoom=1;state.panX=0;state.panY=0;break;
+          case 'submit':state.submitted=!state.submitted;break;
+          case 'pair':state.device=!state.device;break;
+        }
+        save();render();
+      });
+      document.addEventListener('input',e=>{if(e.target.id==='date-range'){state.dateIdx=Number(e.target.value);e.target.nextElementSibling.textContent=cur();draw();}if(e.target.id==='vault')state.vault=e.target.value;});
+      document.addEventListener('change',e=>{
+        const t=e.target;
+        if(t.id==='date-range'){save();render();return;}
+        if(t.dataset.cls){state.classes[t.dataset.cls]=t.value;save();render();return;}
+        if(t.dataset.skill){state.skillPick[t.dataset.skill]=t.checked;save();render();return;}
+        if(t.dataset.neighbor){state.neighbor={...state.neighbor,[t.dataset.neighbor]:t.checked};}
+        if(t.id==='minutes')state.minutes=t.value;
+        if(t.id==='reminder')state.reminder=t.value;
+        if(t.id==='runner')state.runner=t.value;
+        if(t.id==='cap')state.dailyCap=Math.max(1,Number(t.value)||20);
+        if(t.id==='prebuilt')state.prebuilt=Number(t.value);
+        save();
+      });
       render();
     })();
   </script>
