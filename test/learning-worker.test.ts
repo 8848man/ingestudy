@@ -11,14 +11,25 @@ describe("학습 작업자", () => {
     const files = new Set([
       "C:\\tools\\claude.exe",
       "C:\\npm\\codex.exe",
+      "C:\\npm\\node_modules\\@openai\\codex\\package.json",
       "C:\\npm\\node_modules\\@openai\\codex\\bin\\codex.js",
+      "C:\\npm\\node_modules\\@anthropic-ai\\claude-code\\package.json",
       "C:\\npm\\node_modules\\@anthropic-ai\\claude-code\\cli.js",
+      "C:\\npm\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe",
     ]);
-    const options = { platform: "win32" as const, exists: (file: string) => files.has(file), node: "C:\\node\\node.exe" };
+    const manifests = new Map([
+      ["C:\\npm\\node_modules\\@openai\\codex\\package.json", JSON.stringify({ bin: { codex: "bin/codex.js" } })],
+      ["C:\\npm\\node_modules\\@anthropic-ai\\claude-code\\package.json", JSON.stringify({ bin: { claude: "bin/claude.exe" } })],
+    ]);
+    const options = { platform: "win32" as const, exists: (file: string) => files.has(file), readFile: (file: string) => manifests.get(file) ?? "", node: "C:\\node\\node.exe" };
     expect(resolveCli("claude", { ...options, env: { INGESTUDY_CLAUDE_BIN: "C:\\tools\\claude.exe" } })).toEqual({ command: "C:\\tools\\claude.exe", args: [] });
     expect(resolveCli("codex", { ...options, env: { PATH: "C:\\npm" } })).toEqual({ command: "C:\\npm\\codex.exe", args: [] });
     files.delete("C:\\npm\\codex.exe");
     expect(resolveCli("codex", { ...options, env: { PATH: "C:\\npm" } })).toEqual({ command: "C:\\node\\node.exe", args: ["C:\\npm\\node_modules\\@openai\\codex\\bin\\codex.js"] });
+    expect(resolveCli("claude", { ...options, env: { PATH: "C:\\npm" } })).toEqual({ command: "C:\\npm\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe", args: [] });
+    manifests.set("C:\\npm\\node_modules\\@anthropic-ai\\claude-code\\package.json", JSON.stringify({ bin: { claude: "cli.js" } }));
+    expect(resolveCli("claude", { ...options, env: { PATH: "C:\\npm" } })).toEqual({ command: "C:\\node\\node.exe", args: ["C:\\npm\\node_modules\\@anthropic-ai\\claude-code\\cli.js"] });
+    manifests.set("C:\\npm\\node_modules\\@anthropic-ai\\claude-code\\package.json", JSON.stringify({ bin: "cli.js" }));
     expect(resolveCli("claude", { ...options, env: { PATH: "C:\\npm" } })).toEqual({ command: "C:\\node\\node.exe", args: ["C:\\npm\\node_modules\\@anthropic-ai\\claude-code\\cli.js"] });
     expect(() => resolveCli("claude", { ...options, env: { APPDATA: "C:\\users\\test" } })).toThrow(/INGESTUDY_CLAUDE_BIN/);
     expect(() => resolveCli("claude", { ...options, env: { INGESTUDY_CLAUDE_BIN: "C:\\npm\\claude.cmd" } })).toThrow(/JavaScript/);
