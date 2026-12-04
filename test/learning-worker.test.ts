@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CliRunner, type AiRunner } from "../src/core/ai/runner.js";
+import { CliNotFoundError, CliRunner, resolveCli, type AiRunner } from "../src/core/ai/runner.js";
 import { LearningWorker, redactForAi } from "../src/core/ai/worker.js";
 import { Store } from "../src/core/db/store.js";
 import { ingestIncidents } from "../src/core/pipeline.js";
@@ -7,6 +7,35 @@ import { FsVaultReader } from "../src/core/vault/reader.js";
 import { copyFixtureVault } from "./helpers.js";
 
 describe("학습 작업자", () => {
+  it("Windows에서 환경 변수, PATH 실행 파일, npm 진입점 순서로 찾는다", () => {
+    const files = new Set([
+      "C:\\tools\\claude.exe",
+      "C:\\npm\\codex.exe",
+      "C:\\npm\\node_modules\\@openai\\codex\\bin\\codex.js",
+      "C:\\npm\\node_modules\\@anthropic-ai\\claude-code\\cli.js",
+    ]);
+    const options = { platform: "win32" as const, exists: (file: string) => files.has(file), node: "C:\\node\\node.exe" };
+    expect(resolveCli("claude", { ...options, env: { INGESTUDY_CLAUDE_BIN: "C:\\tools\\claude.exe" } })).toEqual({ command: "C:\\tools\\claude.exe", args: [] });
+    expect(resolveCli("codex", { ...options, env: { PATH: "C:\\npm" } })).toEqual({ command: "C:\\npm\\codex.exe", args: [] });
+    files.delete("C:\\npm\\codex.exe");
+    expect(resolveCli("codex", { ...options, env: { PATH: "C:\\npm" } })).toEqual({ command: "C:\\node\\node.exe", args: ["C:\\npm\\node_modules\\@openai\\codex\\bin\\codex.js"] });
+    expect(resolveCli("claude", { ...options, env: { PATH: "C:\\npm" } })).toEqual({ command: "C:\\node\\node.exe", args: ["C:\\npm\\node_modules\\@anthropic-ai\\claude-code\\cli.js"] });
+    expect(() => resolveCli("claude", { ...options, env: { APPDATA: "C:\\users\\test" } })).toThrow(/INGESTUDY_CLAUDE_BIN/);
+    expect(() => resolveCli("claude", { ...options, env: { INGESTUDY_CLAUDE_BIN: "C:\\npm\\claude.cmd" } })).toThrow(/JavaScript/);
+  });
+
+  it("실행 전 도구 탐색 실패는 기록하지만 하루 호출 상한을 쓰지 않는다", async () => {
+    const store = new Store();
+    try {
+      const runner = new CliRunner("claude", async () => { throw new CliNotFoundError("합성 실행 도구 없음"); });
+      const worker = new LearningWorker(store, runner, 1, () => new Date("2026-12-04T12:00:00"));
+      const request = { kind: "evaluate" as const, trigger: "batch" as const, prompt: "합성 입력" };
+      expect((await worker.run(request)).error?.code).toBe("not_configured");
+      expect((await worker.run(request)).error?.code).toBe("not_configured");
+      expect(store.allJobs()).toHaveLength(2);
+    } finally { store.close(); }
+  });
+
   it("CLI에 프롬프트를 stdin으로 전달하고 실패를 결과로 돌려준다", async () => {
     const calls: unknown[][] = [];
     const runner = new CliRunner("claude", async (...args) => {

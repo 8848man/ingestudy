@@ -1,4 +1,6 @@
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import path from "node:path";
 
 /** 학습 작업자 호출은 이 어댑터를 거친다. CLI에는 필요한 프롬프트만 stdin으로 전달한다. */
 
@@ -31,8 +33,46 @@ export interface AiRunner {
 /** 테스트에서 실행 도구를 대체할 수 있도록 프로세스 호출 경계를 분리한다. */
 export type CliExecutor = (command: string, args: string[], prompt: string, timeoutMs: number) => Promise<{ stdout: string; code: number | null; timedOut: boolean }>;
 
+export class CliNotFoundError extends Error {}
+
+export function resolveCli(command: "claude" | "codex", options: {
+  platform?: NodeJS.Platform;
+  env?: NodeJS.ProcessEnv;
+  exists?: (file: string) => boolean;
+  node?: string;
+} = {}): { command: string; args: string[] } {
+  const platform = options.platform ?? process.platform;
+  if (platform !== "win32") return { command, args: [] };
+  const env = options.env ?? process.env;
+  const exists = options.exists ?? existsSync;
+  const node = options.node ?? process.execPath;
+  const overrideName = `INGESTUDY_${command.toUpperCase()}_BIN`;
+  const override = env[overrideName];
+  if (override) {
+    const file = path.win32.resolve(override);
+    if (!exists(file) || !/\.(exe|js|mjs|cjs)$/i.test(file)) {
+      throw new CliNotFoundError(`${overrideName}에 실행 가능한 .exe 또는 JavaScript 진입점 경로를 지정하세요: ${file}`);
+    }
+    return /\.exe$/i.test(file) ? { command: file, args: [] } : { command: node, args: [file] };
+  }
+  const dirs = (env.PATH ?? env.Path ?? "").split(";").filter(Boolean);
+  for (const dir of dirs) {
+    const file = path.win32.join(dir, `${command}.exe`);
+    if (exists(file)) return { command: file, args: [] };
+  }
+  const roots = [...new Set([env.APPDATA && path.win32.join(env.APPDATA, "npm"), env.npm_config_prefix, ...dirs].filter((value): value is string => Boolean(value)))];
+  const packageEntry = command === "claude" ? ["@anthropic-ai", "claude-code", "cli.js"] : ["@openai", "codex", "bin", "codex.js"];
+  for (const root of roots) {
+    const file = path.win32.join(root, "node_modules", ...packageEntry);
+    if (exists(file)) return { command: node, args: [file] };
+  }
+  throw new CliNotFoundError(`${command} 실행 도구를 찾지 못했습니다. 설치 상태와 PATH를 확인하거나 ${overrideName}에 .exe 또는 JavaScript 진입점 경로를 지정하세요.`);
+}
+
 export const executeCli: CliExecutor = (command, args, prompt, timeoutMs) => new Promise((resolve, reject) => {
-  const child = spawn(command, args, { shell: false, windowsHide: true, stdio: ["pipe", "pipe", "ignore"] });
+  let target: ReturnType<typeof resolveCli>;
+  try { target = resolveCli(command as "claude" | "codex"); } catch (error) { reject(error); return; }
+  const child = spawn(target.command, [...target.args, ...args], { shell: false, windowsHide: true, stdio: ["pipe", "pipe", "ignore"] });
   let stdout = "";
   let timedOut = false;
   const maxOutput = 1024 * 1024;
@@ -42,7 +82,10 @@ export const executeCli: CliExecutor = (command, args, prompt, timeoutMs) => new
     stdout += chunk;
     if (stdout.length > maxOutput) child.kill();
   });
-  child.on("error", (error) => { clearTimeout(timer); reject(error); });
+  child.on("error", (error) => {
+    clearTimeout(timer);
+    reject((error as NodeJS.ErrnoException).code === "ENOENT" ? new CliNotFoundError(`${command} 실행 파일을 시작하지 못했습니다: ${target.command} (${error.message})`) : error);
+  });
   child.on("close", (code) => { clearTimeout(timer); resolve({ stdout, code, timedOut }); });
   child.stdin.end(prompt);
 });
@@ -67,7 +110,7 @@ export class CliRunner implements AiRunner {
       if (result.code !== 0 || !result.stdout.trim()) return { ok: false, tool: this.name, durationMs, error: { code: "failed", message: `실행 도구가 결과 없이 종료되었습니다 (code: ${result.code ?? "unknown"}).` } };
       return { ok: true, tool: this.name, durationMs, output: result.stdout.trim() };
     } catch (error) {
-      return { ok: false, tool: this.name, durationMs: Date.now() - start, error: { code: "failed", message: error instanceof Error ? error.message : "실행 도구를 시작할 수 없습니다." } };
+      return { ok: false, tool: this.name, durationMs: Date.now() - start, error: { code: error instanceof CliNotFoundError ? "not_configured" : "failed", message: error instanceof Error ? error.message : "실행 도구를 시작할 수 없습니다." } };
     }
   }
 }
