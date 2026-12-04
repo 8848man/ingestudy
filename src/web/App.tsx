@@ -1,5 +1,7 @@
 ﻿import { useEffect, useState } from "react";
 
+import { SettingsPage } from "./SettingsPage.js";
+
 interface Card {
   id: string;
   title: string;
@@ -18,6 +20,11 @@ interface AnswerState { id: number; evaluationStatus: string; evaluation: Evalua
 const feedbackChoices = ["어려움", "딱 좋음", "쉬움", "이미 앎", "도움 안 됨"];
 
 export function App() {
+  if (window.location.pathname === "/ingest") return <SettingsPage />;
+  return <StudyPage />;
+}
+
+function StudyPage() {
   const [cards, setCards] = useState<Card[]>([]);
   const [selected, setSelected] = useState(0);
   const [answer, setAnswer] = useState("");
@@ -77,6 +84,7 @@ export function App() {
     setSubmitted({ ...submitted, appeal: { reason: appealReason.trim(), status: "pending", evaluation: null } });
   }
   return <main style={{ fontFamily: "system-ui, sans-serif", maxWidth: 850, margin: "2rem auto", padding: "0 1rem", lineHeight: 1.6 }}>
+    <nav><a href="/ingest">자료 연결 · 설정</a></nav>
     <h1>Ingestudy · 학습 카드</h1>
     <p>PC에서 기록의 막힘을 학습합니다. 새 카드는 <code>npm run generate</code>로 만듭니다.</p>
     {error && <p role="alert">{error}</p>}
