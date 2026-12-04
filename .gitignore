@@ -1,0 +1,11 @@
+node_modules/
+dist/
+build/
+.env
+.env.*
+*.sqlite
+*.sqlite-journal
+*.db
+data/
+.DS_Store
+Thumbs.db
