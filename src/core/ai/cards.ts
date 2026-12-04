@@ -83,3 +83,48 @@ export async function evaluateAnswer(store: Store, worker: LearningWorker, answe
     store.setEvaluation(answerId, result.ok && result.output ? JSON.stringify(parseEvaluation(result.output, rubric)) : null);
   } catch { store.setEvaluation(answerId, null); }
 }
+
+/** 원래 카드와 판정은 보존하고, 피드백을 반영한 후속 카드 한 장을 만든다. */
+export async function generateFollowUp(store: Store, worker: LearningWorker, answerId: number): Promise<void> {
+  const answer = store.getAnswer(answerId);
+  const card = answer && store.getCard(answer.card_id);
+  if (!answer || !card || !store.getFollowUp(answerId)) return;
+  const feedback = answer.feedback ?? "";
+  const direction = feedback === "어려움" ? "같은 개념을 더 쉬운 설명과 새 예시로 설명하거나 선행 개념으로 내려가세요."
+    : feedback === "쉬움" ? "같은 개념의 다음 난이도 적용 문제를 내세요."
+    : feedback === "이미 앎" ? "기존 설명을 반복하지 말고 이해 확인용 새 적용 문제 한 개를 내세요."
+    : "주제가 안 맞음이면 같은 근거에서 더 적절한 학습 주제를 고르고, 설명이 별로이면 설명 방식과 예시를 바꾸세요.";
+  const prompt = `학습 피드백을 반영해 후속 카드 1장을 만드세요. JSON 객체만 출력하세요. 키: title, reason, explanation, example, question, rubric(문자열 2~4개), modelAnswer. 근거에 없는 프로젝트 사실을 만들지 마세요. ${direction}\n기존 카드: ${JSON.stringify({ title: card.title, explanation: card.explanation, question: card.question })}\n피드백: ${feedback}\n도움 안 됨 이유: ${store.getFollowUp(answerId)?.reason ?? "없음"}\n메모: ${answer.feedback_note ?? "없음"}\n평가: ${answer.evaluation_json ?? "없음"}`;
+  const result = await worker.run({ kind: "generate_set", trigger: "feedback", prompt });
+  if (!result.ok || !result.output) {
+    store.finishFollowUp(answerId, result.error?.code === "limit" ? "deferred" : "failed", null, result.error?.message ?? "후속 카드를 만들 수 없습니다.");
+    return;
+  }
+  try {
+    const draft = parseCard(result.output);
+    const id = createHash("sha256").update(`follow-up:${answerId}`).digest("hex").slice(0, 24);
+    store.saveCard({ id, incident_id: card.incident_id, title: draft.title, reason: draft.reason, explanation: draft.explanation,
+      example: draft.example, question: draft.question, rubric_json: JSON.stringify(draft.rubric),
+      model_answer: draft.modelAnswer, source_path: card.source_path }, new Date().toISOString());
+    store.finishFollowUp(answerId, "ready", id, null);
+  } catch {
+    store.finishFollowUp(answerId, "failed", null, "후속 카드 형식이 올바르지 않습니다.");
+  }
+}
+
+/** 이의 원문과 최초 평가를 보존한 채 독립된 재평가를 기록한다. */
+export async function reviewAppeal(store: Store, worker: LearningWorker, answerId: number): Promise<void> {
+  const answer = store.getAnswer(answerId);
+  const card = answer && store.getCard(answer.card_id);
+  const appeal = store.getAppeal(answerId);
+  if (!answer || !card || !appeal) return;
+  const rubric = JSON.parse(card.rubric_json) as string[];
+  const prompt = `평가 이의를 검토하세요. 기존 판정에 구속되지 말고 답안과 기준표만으로 재평가하세요. 이의 이유가 타당한지도 살피되 답안에 없는 내용은 충족으로 판단하지 마세요. JSON 객체만 출력하세요: {"criteria":[{"criterion":"기준표 문장 그대로","status":"충족|부분|미충족","evidence":"답안의 구체적 근거"}]}.\n문제: ${card.question}\n기준표: ${JSON.stringify(rubric)}\n모범 답안: ${card.model_answer}\n답안: ${answer.answer.slice(0, 4000)}\n최초 평가: ${answer.evaluation_json}\n이의 이유: ${appeal.reason}`;
+  const result = await worker.run({ kind: "evaluate", trigger: "feedback", prompt });
+  if (!result.ok || !result.output) {
+    store.finishAppeal(answerId, result.error?.code === "limit" ? "deferred" : "failed", null);
+    return;
+  }
+  try { store.finishAppeal(answerId, "done", JSON.stringify(parseEvaluation(result.output, rubric))); }
+  catch { store.finishAppeal(answerId, "failed", null); }
+}

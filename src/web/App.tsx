@@ -12,7 +12,9 @@ interface Card {
   sourcePath: string;
 }
 interface Evaluation { criteria: Array<{ criterion: string; status: string; evidence: string }> }
-interface AnswerState { id: number; evaluationStatus: string; evaluation: Evaluation | null; feedback: string | null }
+interface AnswerState { id: number; evaluationStatus: string; evaluation: Evaluation | null; feedback: string | null;
+  followUp?: { status: string; card_id: string | null; reason: string | null } | null;
+  appeal?: { reason: string; status: string; evaluation: Evaluation | null } | null }
 const feedbackChoices = ["어려움", "딱 좋음", "쉬움", "이미 앎", "도움 안 됨"];
 
 export function App() {
@@ -21,6 +23,8 @@ export function App() {
   const [answer, setAnswer] = useState("");
   const [submitted, setSubmitted] = useState<AnswerState | null>(null);
   const [note, setNote] = useState("");
+  const [feedbackReason, setFeedbackReason] = useState("");
+  const [appealReason, setAppealReason] = useState("");
   const [error, setError] = useState("");
   const card = cards[selected];
 
@@ -29,13 +33,25 @@ export function App() {
       .catch(() => setError("카드를 불러오지 못했습니다."));
   }, []);
   useEffect(() => {
-    if (!submitted || submitted.evaluationStatus !== "pending") return;
+    if (!submitted || (submitted.evaluationStatus !== "pending" && submitted.followUp?.status !== "pending" && submitted.appeal?.status !== "pending")) return;
     const timer = setInterval(() => {
-      fetch(`/api/answers/${submitted.id}`).then((r) => r.json()).then((data: { answer: AnswerState }) => setSubmitted(data.answer))
+      fetch(`/api/answers/${submitted.id}`).then((r) => r.json()).then((data: { answer: AnswerState }) => {
+        setSubmitted(data.answer);
+        if (data.answer.followUp?.status === "ready") void refreshCards(data.answer.followUp.card_id);
+      })
         .catch(() => setError("평가 상태를 불러오지 못했습니다."));
     }, 2000);
     return () => clearInterval(timer);
   }, [submitted]);
+
+  async function refreshCards(nextId: string | null) {
+    const data = await (await fetch("/api/cards")).json() as { cards: Card[] };
+    setCards(data.cards);
+    if (nextId) {
+      const index = data.cards.findIndex((item) => item.id === nextId);
+      if (index >= 0) { setSelected(index); setAnswer(""); setSubmitted(null); setNote(""); setFeedbackReason(""); setAppealReason(""); }
+    }
+  }
 
   async function submitAnswer() {
     if (!card || !answer.trim()) return;
@@ -47,16 +63,25 @@ export function App() {
   }
   async function sendFeedback(value: string) {
     if (!submitted) return;
-    const res = await fetch(`/api/answers/${submitted.id}/feedback`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ feedback: value, note }) });
-    if (res.ok) setSubmitted({ ...submitted, feedback: value });
+    const res = await fetch(`/api/answers/${submitted.id}/feedback`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ feedback: value, note, ...(value === "도움 안 됨" ? { reason: feedbackReason } : {}) }) });
+    if (res.ok) {
+      const data = await (await fetch(`/api/answers/${submitted.id}`)).json() as { answer: AnswerState };
+      setSubmitted(data.answer);
+    }
     else setError("피드백 저장에 실패했습니다.");
+  }
+  async function sendAppeal() {
+    if (!submitted || !appealReason.trim()) return;
+    const res = await fetch(`/api/answers/${submitted.id}/appeal`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ reason: appealReason }) });
+    if (!res.ok) { setError("이의 제기 저장에 실패했습니다."); return; }
+    setSubmitted({ ...submitted, appeal: { reason: appealReason.trim(), status: "pending", evaluation: null } });
   }
   return <main style={{ fontFamily: "system-ui, sans-serif", maxWidth: 850, margin: "2rem auto", padding: "0 1rem", lineHeight: 1.6 }}>
     <h1>Ingestudy · 학습 카드</h1>
     <p>PC에서 기록의 막힘을 학습합니다. 새 카드는 <code>npm run generate</code>로 만듭니다.</p>
     {error && <p role="alert">{error}</p>}
     {!card ? <p>학습 카드가 없습니다. 볼트 스캔과 분류 뒤 카드를 생성하세요.</p> : <>
-      <nav aria-label="카드 선택"><select value={selected} onChange={(e) => { setSelected(Number(e.target.value)); setAnswer(""); setSubmitted(null); setNote(""); }}>
+      <nav aria-label="카드 선택"><select value={selected} onChange={(e) => { setSelected(Number(e.target.value)); setAnswer(""); setSubmitted(null); setNote(""); setFeedbackReason(""); setAppealReason(""); }}>
         {cards.map((c, i) => <option key={c.id} value={i}>{i + 1}. {c.title}</option>)}
       </select> <span>{selected + 1} / {cards.length}</span></nav>
       <article>
@@ -74,9 +99,22 @@ export function App() {
           <h3>AI 평가</h3>
           {submitted.evaluationStatus === "pending" ? <p>평가 중…</p> : submitted.evaluationStatus === "failed" ? <p>평가에 실패했습니다. 기준표와 모범 답안으로 확인하세요.</p> :
             <ul>{submitted.evaluation?.criteria.map((item) => <li key={item.criterion}>{item.criterion}: <strong>{item.status}</strong> — {item.evidence}</li>)}</ul>}
+          {submitted.evaluationStatus === "done" && <section>
+            <h4>평가 이의 제기</h4>
+            {!submitted.appeal ? <><textarea aria-label="이의 이유" value={appealReason} maxLength={1000} onChange={(e) => setAppealReason(e.target.value)} /><button onClick={() => void sendAppeal()} disabled={!appealReason.trim()}>이의 제기</button></> : <>
+              <p>이의 이유: {submitted.appeal.reason}</p>
+              <p>{submitted.appeal.status === "pending" ? "재평가 중…" : submitted.appeal.status === "deferred" ? "호출 한도로 재평가가 보류되었습니다." : submitted.appeal.status === "failed" ? "재평가에 실패했습니다." : "재평가 결과"}</p>
+              {submitted.appeal.evaluation && <ul>{submitted.appeal.evaluation.criteria.map((item) => <li key={item.criterion}>{item.criterion}: <strong>{item.status}</strong> — {item.evidence}</li>)}</ul>}
+            </>}
+          </section>}
           <h3>피드백</h3><input aria-label="선택 메모" placeholder="선택 메모" value={note} maxLength={1000} onChange={(e) => setNote(e.target.value)} />
-          <div>{feedbackChoices.map((value) => <button key={value} onClick={() => void sendFeedback(value)} disabled={submitted.feedback !== null}>{value}</button>)}</div>
+          {!submitted.feedback && <fieldset><legend>도움 안 됨 이유</legend>{["주제가 안 맞음", "설명이 별로"].map((value) => <label key={value}><input type="radio" name="feedbackReason" checked={feedbackReason === value} onChange={() => setFeedbackReason(value)} />{value}</label>)}</fieldset>}
+          <div>{feedbackChoices.map((value) => <button key={value} onClick={() => void sendFeedback(value)} disabled={submitted.feedback !== null || (value === "도움 안 됨" && !feedbackReason)}>{value}</button>)}</div>
           {submitted.feedback && <p>피드백 저장: {submitted.feedback}</p>}
+          {submitted.followUp?.status === "pending" && <p>문제를 가져오는 중이에요. 예전에 배운 것들을 복습해볼까요?</p>}
+          {submitted.followUp?.status === "ready" && <p>새 카드가 준비되었습니다.</p>}
+          {submitted.followUp?.status === "deferred" && <p>호출 한도로 다음 카드 생성이 보류되었습니다.</p>}
+          {submitted.followUp?.status === "failed" && <p>다음 카드 생성에 실패했습니다.</p>}
         </section>}
       </article>
     </>}

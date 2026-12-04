@@ -79,6 +79,20 @@ export interface AnswerRow {
   created_at: string;
 }
 
+export interface FollowUpRow {
+  answer_id: number;
+  status: "pending" | "ready" | "failed" | "deferred";
+  card_id: string | null;
+  reason: string | null;
+}
+
+export interface AppealRow {
+  answer_id: number;
+  reason: string;
+  status: "pending" | "done" | "failed" | "deferred";
+  evaluation_json: string | null;
+}
+
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS source (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -147,6 +161,18 @@ CREATE TABLE IF NOT EXISTS answer (
   feedback TEXT,
   feedback_note TEXT,
   created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS feedback_follow_up (
+  answer_id INTEGER PRIMARY KEY REFERENCES answer(id),
+  status TEXT NOT NULL,
+  card_id TEXT REFERENCES card(id),
+  reason TEXT
+);
+CREATE TABLE IF NOT EXISTS evaluation_appeal (
+  answer_id INTEGER PRIMARY KEY REFERENCES answer(id),
+  reason TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  evaluation_json TEXT
 );
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `;
@@ -320,7 +346,9 @@ export class Store {
 
   activeCards(): CardRow[] {
     return this.db.prepare(`SELECT card.* FROM card JOIN incident ON incident.id = card.incident_id
-      WHERE incident.superseded_at IS NULL ORDER BY card.created_at, card.id`).all() as unknown as CardRow[];
+      WHERE incident.superseded_at IS NULL AND card.rowid =
+        (SELECT max(next.rowid) FROM card next WHERE next.incident_id = card.incident_id)
+      ORDER BY card.created_at, card.id`).all() as unknown as CardRow[];
   }
 
   getCard(id: string): CardRow | undefined {
@@ -344,5 +372,36 @@ export class Store {
   setFeedback(id: number, feedback: string, note: string | null): void {
     this.db.prepare("UPDATE answer SET feedback = ?, feedback_note = ? WHERE id = ?")
       .run(feedback, note, id);
+  }
+
+  createFeedback(id: number, feedback: string, note: string | null, followUp: boolean, reason: string | null): boolean {
+    const result = this.db.prepare("UPDATE answer SET feedback = ?, feedback_note = ? WHERE id = ? AND feedback IS NULL")
+      .run(feedback, note, id);
+    if (result.changes === 0) return false;
+    if (followUp) this.db.prepare("INSERT INTO feedback_follow_up (answer_id, status, reason) VALUES (?, 'pending', ?)").run(id, reason);
+    return true;
+  }
+
+  getFollowUp(id: number): FollowUpRow | undefined {
+    return this.db.prepare("SELECT * FROM feedback_follow_up WHERE answer_id = ?").get(id) as unknown as FollowUpRow | undefined;
+  }
+
+  finishFollowUp(id: number, status: FollowUpRow["status"], cardId: string | null, reason: string | null): void {
+    this.db.prepare("UPDATE feedback_follow_up SET status = ?, card_id = ?, reason = COALESCE(reason, ?) WHERE answer_id = ?")
+      .run(status, cardId, reason, id);
+  }
+
+  createAppeal(id: number, reason: string): boolean {
+    const result = this.db.prepare("INSERT OR IGNORE INTO evaluation_appeal (answer_id, reason) VALUES (?, ?)").run(id, reason);
+    return result.changes > 0;
+  }
+
+  getAppeal(id: number): AppealRow | undefined {
+    return this.db.prepare("SELECT * FROM evaluation_appeal WHERE answer_id = ?").get(id) as unknown as AppealRow | undefined;
+  }
+
+  finishAppeal(id: number, status: AppealRow["status"], evaluation: string | null): void {
+    this.db.prepare("UPDATE evaluation_appeal SET status = ?, evaluation_json = ? WHERE answer_id = ?")
+      .run(status, evaluation, id);
   }
 }

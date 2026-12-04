@@ -3,7 +3,7 @@ import http from "node:http";
 import path from "node:path";
 import type { Store } from "../core/db/store.js";
 import type { LearningWorker } from "../core/ai/worker.js";
-import { evaluateAnswer } from "../core/ai/cards.js";
+import { evaluateAnswer, generateFollowUp, reviewAppeal } from "../core/ai/cards.js";
 
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -55,11 +55,33 @@ export function createServer(deps: ServerDeps): http.Server {
       try {
         const id = Number(url.pathname.split("/")[3]);
         const body = await readJson(req);
-        if (!deps.store.getAnswer(id) || !["어려움", "딱 좋음", "쉬움", "이미 앎", "도움 안 됨"].includes(body.feedback as string) || (body.note !== undefined && (typeof body.note !== "string" || body.note.length > 1000))) {
+        const validReasons = ["주제가 안 맞음", "설명이 별로"];
+        if (!deps.store.getAnswer(id) || !["어려움", "딱 좋음", "쉬움", "이미 앎", "도움 안 됨"].includes(body.feedback as string)
+          || (body.note !== undefined && (typeof body.note !== "string" || body.note.length > 1000))
+          || (body.feedback === "도움 안 됨" && !validReasons.includes(body.reason as string))
+          || (body.reason !== undefined && (body.feedback !== "도움 안 됨" || !validReasons.includes(body.reason as string)))) {
           return sendJson(res, 400, { error: "invalid_feedback" });
         }
-        deps.store.setFeedback(id, body.feedback as string, typeof body.note === "string" ? body.note : null);
+        const followUp = body.feedback !== "딱 좋음";
+        if (!deps.store.createFeedback(id, body.feedback as string, typeof body.note === "string" ? body.note : null, followUp,
+          typeof body.reason === "string" ? body.reason : null)) return sendJson(res, 409, { error: "feedback_exists" });
+        if (followUp && deps.worker) void generateFollowUp(deps.store, deps.worker, id);
+        else if (followUp) deps.store.finishFollowUp(id, "deferred", null, "학습 작업자가 설정되지 않았습니다.");
         return sendJson(res, 200, { ok: true });
+      } catch { return sendJson(res, 400, { error: "invalid_json" }); }
+    }
+    if (req.method === "POST" && /^\/api\/answers\/\d+\/appeal$/.test(url.pathname)) {
+      try {
+        const id = Number(url.pathname.split("/")[3]);
+        const body = await readJson(req);
+        const answer = deps.store.getAnswer(id);
+        if (!answer || answer.evaluation_status !== "done" || typeof body.reason !== "string" || !body.reason.trim() || body.reason.length > 1000) {
+          return sendJson(res, 400, { error: "invalid_appeal" });
+        }
+        if (!deps.store.createAppeal(id, body.reason.trim())) return sendJson(res, 409, { error: "appeal_exists" });
+        if (deps.worker) void reviewAppeal(deps.store, deps.worker, id);
+        else deps.store.finishAppeal(id, "deferred", null);
+        return sendJson(res, 202, { ok: true });
       } catch { return sendJson(res, 400, { error: "invalid_json" }); }
     }
     if (req.method !== "GET") return sendJson(res, 405, { error: "method_not_allowed" });
@@ -88,9 +110,13 @@ export function createServer(deps: ServerDeps): http.Server {
       return sendJson(res, 200, { cards });
     }
     if (/^\/api\/answers\/\d+$/.test(url.pathname)) {
-      const answer = deps.store.getAnswer(Number(url.pathname.split("/")[3]));
+      const id = Number(url.pathname.split("/")[3]);
+      const answer = deps.store.getAnswer(id);
+      const appeal = deps.store.getAppeal(id);
       return answer ? sendJson(res, 200, { answer: { id: answer.id, evaluationStatus: answer.evaluation_status,
-        evaluation: answer.evaluation_json ? JSON.parse(answer.evaluation_json) : null, feedback: answer.feedback } }) : sendJson(res, 404, { error: "not_found" });
+        evaluation: answer.evaluation_json ? JSON.parse(answer.evaluation_json) : null, feedback: answer.feedback,
+        followUp: deps.store.getFollowUp(id), appeal: appeal ? { reason: appeal.reason, status: appeal.status,
+          evaluation: appeal.evaluation_json ? JSON.parse(appeal.evaluation_json) : null } : null } }) : sendJson(res, 404, { error: "not_found" });
     }
     if (url.pathname.startsWith("/api/")) return sendJson(res, 404, { error: "not_found" });
 

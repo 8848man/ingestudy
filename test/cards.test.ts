@@ -26,7 +26,7 @@ describe("카드와 평가", () => {
       const incident = store.activeIncidents()[0]!;
       store.setIncidentCategory(incident.id, "concept_gap", 0.9, new Date().toISOString());
       const runner: AiRunner = { name: "fake-cli", async run(req) {
-        return { ok: true, tool: "fake-cli", durationMs: 1, output: req.kind === "generate_set" ? JSON.stringify(draft) : JSON.stringify({ criteria: [
+        return { ok: true, tool: "fake-cli", durationMs: 1, output: req.kind === "generate_set" ? JSON.stringify(req.trigger === "feedback" ? { ...draft, title: "합성 후속 카드" } : draft) : JSON.stringify({ criteria: [
           { criterion: "원인을 찾는다", status: "충족", evidence: "원인을 제시함" },
           { criterion: "재발을 막는다", status: "부분", evidence: "방지책이 모호함" },
         ] }) };
@@ -48,6 +48,21 @@ describe("카드와 평가", () => {
       const feedback = await fetch(`${base}/api/answers/${id}/feedback`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ feedback: "어려움", note: "예시 추가" }) });
       expect(feedback.status).toBe(200);
       expect(store.getAnswer(id)?.feedback_note).toBe("예시 추가");
+      await viWait(() => store.getFollowUp(id)?.status === "ready");
+      expect(store.activeCards()[0]?.title).toBe("합성 후속 카드");
+      expect((await fetch(`${base}/api/answers/${id}/feedback`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ feedback: "쉬움" }) })).status).toBe(409);
+      const appeal = await fetch(`${base}/api/answers/${id}/appeal`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ reason: "첫 기준은 답안에 포함했다" }) });
+      expect(appeal.status).toBe(202);
+      await viWait(() => store.getAppeal(id)?.status === "done");
+      expect(store.getAppeal(id)?.evaluation_json).toContain("원인을 찾는다");
+      expect(store.getAnswer(id)?.evaluation_json).toContain("재발을 막는다");
+      expect((await fetch(`${base}/api/answers/${id}/appeal`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ reason: "중복" }) })).status).toBe(409);
+      const next = store.activeCards()[0]!;
+      const second = await fetch(`${base}/api/answers`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cardId: next.id, answer: "새 답안" }) });
+      const secondId = (await second.json() as { id: number }).id;
+      expect((await fetch(`${base}/api/answers/${secondId}/feedback`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ feedback: "도움 안 됨" }) })).status).toBe(400);
+      expect((await fetch(`${base}/api/answers/${secondId}/feedback`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ feedback: "도움 안 됨", reason: "설명이 별로" }) })).status).toBe(200);
+      expect(store.getFollowUp(secondId)?.reason).toBe("설명이 별로");
     } finally { server?.close(); store.close(); fixture.cleanup(); }
   });
 });
