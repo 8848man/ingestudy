@@ -14,7 +14,8 @@
     "test": "vitest run",
     "start": "node dist/server/server/index.js",
     "scan": "node dist/server/cli/scan.js",
-    "classify": "node dist/server/cli/classify.js"
+    "classify": "node dist/server/cli/classify.js",
+    "generate": "node dist/server/cli/generate.js"
   },
   "devDependencies": {
     "@types/node": "^22.20.7",

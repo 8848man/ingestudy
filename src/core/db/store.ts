@@ -54,6 +54,31 @@ export interface GenerationJobRow {
   updated_at: string;
 }
 
+export interface CardRow {
+  id: string;
+  incident_id: string;
+  title: string;
+  reason: string;
+  explanation: string;
+  example: string;
+  question: string;
+  rubric_json: string;
+  model_answer: string;
+  source_path: string;
+  created_at: string;
+}
+
+export interface AnswerRow {
+  id: number;
+  card_id: string;
+  answer: string;
+  evaluation_json: string | null;
+  evaluation_status: string;
+  feedback: string | null;
+  feedback_note: string | null;
+  created_at: string;
+}
+
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS source (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -100,6 +125,29 @@ CREATE TABLE IF NOT EXISTS generation_job (
   updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS generation_job_day ON generation_job(day);
+CREATE TABLE IF NOT EXISTS card (
+  id TEXT PRIMARY KEY,
+  incident_id TEXT NOT NULL REFERENCES incident(id),
+  title TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  explanation TEXT NOT NULL,
+  example TEXT NOT NULL,
+  question TEXT NOT NULL,
+  rubric_json TEXT NOT NULL,
+  model_answer TEXT NOT NULL,
+  source_path TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS answer (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  card_id TEXT NOT NULL REFERENCES card(id),
+  answer TEXT NOT NULL,
+  evaluation_json TEXT,
+  evaluation_status TEXT NOT NULL DEFAULT 'pending',
+  feedback TEXT,
+  feedback_note TEXT,
+  created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `;
 
@@ -254,5 +302,47 @@ export class Store {
   setIncidentCategory(id: string, category: IncidentCategory, confidence: number, now: string): void {
     this.db.prepare("UPDATE incident SET category = ?, confidence = ?, updated_at = ?, version = version + 1 WHERE id = ? AND superseded_at IS NULL AND category IS NULL")
       .run(category, confidence, now, id);
+  }
+
+  getIncident(id: string): IncidentRow | undefined {
+    return this.db.prepare("SELECT * FROM incident WHERE id = ? AND superseded_at IS NULL").get(id) as unknown as IncidentRow | undefined;
+  }
+
+  cardForIncident(id: string): CardRow | undefined {
+    return this.db.prepare("SELECT * FROM card WHERE incident_id = ?").get(id) as unknown as CardRow | undefined;
+  }
+
+  saveCard(card: Omit<CardRow, "created_at">, now: string): void {
+    this.db.prepare(`INSERT INTO card (id, incident_id, title, reason, explanation, example, question, rubric_json, model_answer, source_path, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(card.id, card.incident_id, card.title, card.reason, card.explanation, card.example, card.question, card.rubric_json, card.model_answer, card.source_path, now);
+  }
+
+  activeCards(): CardRow[] {
+    return this.db.prepare(`SELECT card.* FROM card JOIN incident ON incident.id = card.incident_id
+      WHERE incident.superseded_at IS NULL ORDER BY card.created_at, card.id`).all() as unknown as CardRow[];
+  }
+
+  getCard(id: string): CardRow | undefined {
+    return this.db.prepare("SELECT * FROM card WHERE id = ?").get(id) as unknown as CardRow | undefined;
+  }
+
+  saveAnswer(cardId: string, answer: string, now: string): number {
+    const result = this.db.prepare("INSERT INTO answer (card_id, answer, created_at) VALUES (?, ?, ?)").run(cardId, answer, now);
+    return Number(result.lastInsertRowid);
+  }
+
+  getAnswer(id: number): AnswerRow | undefined {
+    return this.db.prepare("SELECT * FROM answer WHERE id = ?").get(id) as unknown as AnswerRow | undefined;
+  }
+
+  setEvaluation(id: number, evaluation: string | null): void {
+    this.db.prepare("UPDATE answer SET evaluation_json = ?, evaluation_status = ? WHERE id = ?")
+      .run(evaluation, evaluation === null ? "failed" : "done", id);
+  }
+
+  setFeedback(id: number, feedback: string, note: string | null): void {
+    this.db.prepare("UPDATE answer SET feedback = ?, feedback_note = ? WHERE id = ?")
+      .run(feedback, note, id);
   }
 }
