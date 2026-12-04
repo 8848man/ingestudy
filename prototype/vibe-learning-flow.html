@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f7f6f2">
+  <title>목표 비서 — 바이브 코딩 효율적으로 하기</title>
+  <style>
+    :root { color-scheme: light; --bg:#f7f6f2; --paper:#fff; --ink:#18211d; --muted:#62716a; --line:#e2e7e1; --green:#205a45; --green2:#e8f2eb; --lime:#d8ef95; --orange:#f1b475; --shadow:0 18px 55px rgba(29,57,42,.1); font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif; }
+    * { box-sizing:border-box; }
+    body { margin:0; background:radial-gradient(circle at 12% 8%,#e9f4e7,transparent 28%),radial-gradient(circle at 85% 90%,#f8eddc,transparent 28%),var(--bg); color:var(--ink); }
+    button,input,select { font:inherit; }
+    button { cursor:pointer; }
+    button:focus-visible,input:focus-visible,select:focus-visible { outline:3px solid #9bbb90; outline-offset:2px; }
+    .layout { min-height:100vh; display:grid; grid-template-columns:minmax(240px,340px) minmax(320px,480px); align-items:start; justify-content:center; gap:clamp(20px,5vw,90px); padding:46px 20px; }
+    .intro { padding-top:44px; position:sticky; top:30px; }
+    .mark { display:inline-flex; align-items:center; gap:9px; color:var(--green); font-size:13px; font-weight:800; letter-spacing:.08em; text-transform:uppercase; }
+    .mark b { display:grid; place-items:center; width:30px; height:30px; border-radius:10px; background:var(--green); color:#fff; letter-spacing:0; font-size:17px; }
+    .intro h1 { font-size:clamp(30px,3.3vw,48px); line-height:1.13; letter-spacing:-.055em; margin:24px 0 16px; }
+    .intro p { color:var(--muted); line-height:1.65; margin:0 0 24px; }
+    .intro .note { border-left:3px solid var(--green); padding:3px 0 3px 16px; font-size:13px; color:var(--muted); line-height:1.55; }
+    .intro .note strong { display:block; color:var(--ink); margin-bottom:4px; }
+    .device { background:var(--paper); border:1px solid #dfe6de; border-radius:30px; box-shadow:var(--shadow); min-height:740px; overflow:hidden; }
+    .topbar { display:flex; justify-content:space-between; align-items:center; padding:22px 24px 15px; border-bottom:1px solid var(--line); }
+    .app-title { font-weight:800; letter-spacing:-.04em; font-size:18px; }
+    .pc-status { display:flex; align-items:center; gap:6px; color:var(--muted); font-size:12px; font-weight:700; }
+    .dot { width:8px; height:8px; background:#61aa76; border-radius:50%; }
+    .dot.off { background:#aaaba8; }
+    main { padding:22px 22px 100px; min-height:570px; }
+    .eyebrow { color:var(--green); font-size:11px; font-weight:800; letter-spacing:.12em; text-transform:uppercase; margin:0 0 9px; }
+    h2 { font-size:27px; line-height:1.22; letter-spacing:-.055em; margin:0 0 10px; }
+    h3 { font-size:18px; letter-spacing:-.035em; margin:0 0 8px; }
+    p { line-height:1.56; }
+    .lead { color:var(--muted); font-size:14px; margin:0 0 20px; }
+    .stack { display:grid; gap:12px; }
+    .panel { padding:18px; border:1px solid var(--line); border-radius:18px; background:var(--paper); }
+    .soft { background:#f6faf5; border-color:#dce9dc; }
+    .warm { background:#fff8ed; border-color:#f0e2cf; }
+    .dark { background:var(--green); border-color:var(--green); color:#fff; }
+    .dark .subtle { color:#d1e5d8; }
+    .label { color:var(--muted); font-size:12px; font-weight:700; margin-bottom:7px; }
+    .dark .label { color:#d1e5d8; }
+    .value { font-weight:750; letter-spacing:-.025em; }
+    .subtle { color:var(--muted); font-size:13px; line-height:1.5; }
+    .row { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+    .row + .row { margin-top:14px; }
+    .pill { display:inline-flex; align-items:center; gap:5px; border-radius:99px; padding:6px 10px; background:var(--green2); color:var(--green); font-size:11px; font-weight:800; }
+    .pill.amber { background:#fff0d8; color:#895419; }
+    .btn { display:inline-flex; align-items:center; justify-content:center; gap:7px; min-height:46px; border-radius:12px; border:1px solid var(--line); background:#fff; color:var(--ink); padding:11px 15px; font-weight:750; text-align:center; }
+    .btn:hover { border-color:#a9c3b0; background:#f8fbf7; }
+    .btn.primary { background:var(--green); border-color:var(--green); color:#fff; }
+    .btn.primary:hover { background:#194b39; }
+    .btn.ghost { border-color:transparent; background:transparent; color:var(--green); }
+    .btn.small { min-height:36px; padding:8px 11px; font-size:12px; }
+    .btn.full { width:100%; }
+    .actions { display:flex; gap:9px; margin-top:18px; flex-wrap:wrap; }
+    .actions .btn { flex:1 1 auto; }
+    .choice { display:block; width:100%; text-align:left; border:1px solid var(--line); border-radius:16px; background:#fff; padding:15px 16px; margin:0; color:var(--ink); }
+    .choice:hover { border-color:#8db99a; background:#fbfdfb; }
+    .choice.selected { border-color:var(--green); background:#eff7ef; box-shadow:inset 0 0 0 1px var(--green); }
+    .choice strong { display:block; font-size:14px; margin-bottom:4px; }
+    .choice span { display:block; color:var(--muted); font-size:12px; line-height:1.4; }
+    .field { display:grid; gap:7px; margin:18px 0; }
+    .field label { font-size:12px; font-weight:800; }
+    .field input,.field select { width:100%; min-height:46px; border:1px solid var(--line); border-radius:12px; background:#fff; padding:11px 13px; color:var(--ink); }
+    .progress { height:7px; border-radius:9px; background:#e8eee7; overflow:hidden; margin:14px 0 8px; }
+    .progress > span { display:block; height:100%; background:var(--green); border-radius:9px; transition:width .25s; }
+    .steps { display:flex; justify-content:space-between; gap:4px; color:var(--muted); font-size:11px; }
+    .lesson-copy { font-size:14px; line-height:1.7; margin:0; }
+    .lesson-copy + .lesson-copy { margin-top:11px; }
+    .example { border-left:3px solid var(--orange); padding:4px 0 4px 13px; margin:16px 0; color:#425349; font-size:13px; line-height:1.55; }
+    .feedback-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:7px; margin-top:16px; }
+    .feedback-grid .btn { font-size:12px; padding:9px 4px; }
+    .nav { display:grid; grid-template-columns:repeat(4,1fr); border-top:1px solid var(--line); background:#fff; padding:9px 8px 14px; }
+    .nav button { border:0; background:none; color:#78847b; display:grid; place-items:center; gap:3px; min-height:48px; font-size:11px; font-weight:700; }
+    .nav button.active { color:var(--green); }
+    .nav .icon { font-size:18px; line-height:1; }
+    .timeline { display:grid; gap:0; padding-left:13px; border-left:2px solid #dfe8df; margin:17px 0 0 5px; }
+    .timeline > div { position:relative; padding:0 0 19px 13px; }
+    .timeline > div:before { content:""; position:absolute; width:9px; height:9px; border-radius:50%; background:#aec9ae; left:-19px; top:5px; }
+    .timeline > div.active:before { background:var(--green); box-shadow:0 0 0 4px #e5f1e7; }
+    .timeline strong { font-size:13px; }
+    .timeline p { color:var(--muted); font-size:12px; margin:4px 0 0; }
+    .empty { color:var(--muted); font-size:13px; line-height:1.5; }
+    .toast { position:absolute; left:50%; bottom:79px; transform:translateX(-50%); background:var(--ink); color:#fff; padding:9px 12px; border-radius:9px; font-size:12px; white-space:nowrap; box-shadow:var(--shadow); }
+    .shell { position:relative; }
+    .test-tag { display:inline-block; color:#65776b; font-size:11px; margin-bottom:18px; }
+    @media(max-width:860px) { .layout { display:block; max-width:520px; padding:0; margin:auto; } .intro { display:none; } .device { border:0; border-radius:0; box-shadow:none; min-height:100vh; } main { min-height:calc(100vh - 153px); } }
+    @media(max-width:360px) { main { padding:18px 16px 100px; } .topbar { padding:19px 17px 14px; } h2 { font-size:24px; } }
+  </style>
+</head>
+<body>
+  <div class="layout">
+    <aside class="intro">
+      <div class="mark"><b>↗</b> 목표 비서 · Flow prototype</div>
+      <h1>매일 하나씩,<br>더 잘 만드는 법.</h1>
+      <p>“바이브 코딩 효율적으로 하기”라는 목표가 실제 학습 카드와 다음 날의 조정으로 이어지는 모바일 브라우저 경험입니다.</p>
+      <div class="note"><strong>직접 눌러보세요</strong>목표 선택 → 막힌 지점 결정 → 학습 → 문제 → 실행 → 피드백. PC 연결과 볼트 참조는 이 화면에서 시뮬레이션합니다.</div>
+    </aside>
+    <div class="device shell">
+      <header class="topbar"><div class="app-title">↗ 목표 비서</div><div class="pc-status"><span class="dot" id="pc-dot"></span><span id="pc-label">PC 연결됨 · 데모</span></div></header>
+      <main id="screen" aria-live="polite"></main>
+      <nav class="nav" aria-label="하단 메뉴">
+        <button type="button" data-nav="home" class="active"><span class="icon">⌂</span>오늘</button>
+        <button type="button" data-nav="roadmap"><span class="icon">◇</span>로드맵</button>
+        <button type="button" data-nav="progress"><span class="icon">◷</span>진행</button>
+        <button type="button" data-nav="settings"><span class="icon">⚙</span>설정</button>
+      </nav>
+      <div id="toast" class="toast" role="status" hidden></div>
+    </div>
+  </div>
+  <script>
+    (() => {
+      const KEY='vibe-learning-flow-v1';
+      const defaults={view:'home',phase:'welcome',goal:'바이브 코딩 효율적으로 하기',focus:'',bottleneck:'',questionAnswer:'',quizDone:false,taskDone:false,feedback:'',day:1,pc:false,reminder:'21:00',pace:'5분',history:[]};
+      let state={...defaults};
+      try { const saved=JSON.parse(localStorage.getItem(KEY)||'null'); if(saved&&typeof saved==='object') state={...defaults,...saved}; } catch {}
+      const screen=document.getElementById('screen');
+      const topics={
+        context:{name:'컨텍스트 관리',short:'긴 대화에서 맥락이 흐려지는 문제',title:'AI가 내 프로젝트를 잊지 않게 하려면?',why:'반복 설명과 긴 세션이 시간을 잡아먹는다고 선택했어요.',copy:['AI가 참고해야 할 정보와 지금 작업에 필요한 정보를 구분하면, 긴 대화를 무작정 이어가지 않아도 됩니다.','새 세션을 시작하기 전에는 현재 목표, 이미 결정한 것, 바꿀 파일, 완료 기준을 짧게 남겨보세요.'],example:'예: “로그인 화면을 고친다 / 변경 파일은 Login.tsx / 모바일에서 버튼이 보여야 완료”',quiz:'새 세션에서 UI 수정을 이어가려 합니다. 무엇을 먼저 전달할까요?',answers:['지난 대화 전체를 그대로 붙인다','목표·결정·관련 파일·완료 기준을 요약한다','“아까 하던 것 계속”이라고만 말한다'],correct:1,task:'현재 작업을 4줄짜리 다음 세션 메모로 정리하기'},
+        tokens:{name:'토큰 사용',short:'토큰은 많이 쓰는데 진척이 느린 문제',title:'토큰을 줄이면서 작업 맥락은 지킬 수 있을까?',why:'토큰 사용이 부담된다고 선택했어요.',copy:['토큰을 줄이는 첫 단계는 모델에 주는 자료의 양보다 “지금 결정할 것”을 분명히 하는 것입니다.','한 요청에 여러 기능을 섞지 말고, 대상 파일과 완료 기준을 정한 뒤 필요한 자료만 넘겨보세요.'],example:'예: “앱 전체를 개선해줘” 대신 “모바일 홈 화면의 카드 간격을 조정하고 360px 화면에서 확인해줘”',quiz:'가장 효율적으로 다음 요청을 만드는 방법은?',answers:['저장소 전체를 매번 붙여 넣는다','한 번에 모든 기능을 요청한다','한 작업·관련 파일·완료 기준을 명시한다'],correct:2,task:'다음 AI 요청을 한 작업과 완료 기준이 있는 문장으로 다시 쓰기'},
+        loop:{name:'검증 루프',short:'AI가 코드를 바꿔도 확인이 어려운 문제',title:'만들기와 확인을 한 묶음으로 돌리기',why:'변경 결과를 확인하기 어렵다고 선택했어요.',copy:['AI가 “완료”라고 말하는 것과 앱에서 실제로 동작하는 것은 다를 수 있습니다.','작은 변경을 요청하고, 확인 방법을 먼저 정한 다음 결과를 직접 확인하는 루프를 만들어보세요.'],example:'예: 버튼 색상 변경 → 360px 화면에서 캡처 확인 → 어긋난 점 한 가지 수정',quiz:'UI 변경을 요청할 때 가장 좋은 완료 기준은?',answers:['AI가 완료라고 답했다','해당 화면에서 변경을 확인했다','코드 줄 수가 늘었다'],correct:1,task:'진행 중인 UI 변경 하나의 확인 화면과 완료 기준 적기'},
+        tools:{name:'도구와 스킬',short:'도구는 많은데 언제 써야 할지 모르는 문제',title:'반복 작업을 작은 스킬로 분리하기',why:'도구 선택이 어렵다고 선택했어요.',copy:['반복해서 같은 지시를 적는다면, 그 절차를 재사용 가능한 작업 지침으로 묶을 수 있습니다.','먼저 최근 두 번 이상 반복한 작업 한 가지를 찾고 입력, 단계, 완료 확인을 적어보세요.'],example:'예: UI 변경 뒤 모바일 폭 확인 → 캡처 → 발견한 문제 기록',quiz:'스킬로 묶기 좋은 작업은?',answers:['매번 목적이 다른 즉흥적 질문','반복하는 단계와 확인 기준이 있는 작업','설명할 수 없는 한 번의 시도'],correct:1,task:'반복한 작업 한 가지의 입력·단계·완료 기준 적기'}
+      };
+      const focusOptions=[['context','컨텍스트 관리','프로젝트 맥락을 유지하며 세션 이어가기'],['tokens','토큰 사용','더 적은 요청으로 작업을 명확히 하기'],['loop','검증 루프','작은 변경을 확인하며 진행하기'],['tools','도구와 스킬','반복 작업에 맞는 도구 선택하기']];
+      const safe=(s)=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+      const topic=()=>topics[state.bottleneck]||topics.context;
+      const button=(label,action,kind='')=>`<button type="button" class="btn ${kind}" data-action="${action}">${label}</button>`;
+      function save(){localStorage.setItem(KEY,JSON.stringify(state));}
+      function toast(message){const node=document.getElementById('toast');node.textContent=message;node.hidden=false;clearTimeout(toast.timer);toast.timer=setTimeout(()=>node.hidden=true,2400);}
+      function updateNav(){document.querySelectorAll('[data-nav]').forEach(el=>el.classList.toggle('active',el.dataset.nav===state.view));document.getElementById('pc-dot').classList.toggle('off',!state.pc);document.getElementById('pc-label').textContent=state.pc?'PC 연결됨 · 데모':'PC 연결 안 됨 · 데모';}
+      function render(){updateNav(); screen.innerHTML=state.view==='home'?home():state.view==='roadmap'?roadmap():state.view==='progress'?progress():settings();}
+      function home(){
+        if(state.phase==='welcome') return `<p class="eyebrow">YOUR GOAL, ONE STEP AT A TIME</p><h2>오늘부터,<br>나에게 맞게 배워요.</h2><p class="lead">목표를 작은 학습 단계로 나누고, 매일의 이해도에 맞춰 다음 카드를 조정합니다.</p><div class="panel dark"><div class="label">이번 데모의 목표</div><div class="value">바이브 코딩 효율적으로 하기</div><p class="subtle">볼트에서 참고할 자료가 없어도 시작할 수 있어요.</p></div><div class="actions">${button('시작하기 →','start','primary full')}</div><p class="subtle">브라우저 체험용 화면입니다. PC 연결과 볼트 접근은 실제로 수행하지 않습니다.</p>`;
+        if(state.phase==='pairing') return `<p class="eyebrow">STEP 0 · PC 연결</p><h2>PC의 비서와 연결해요.</h2><p class="lead">실제 제품에서는 PC의 QR을 폰으로 스캔하고 PC에서 기기를 승인합니다.</p><div class="panel soft"><div class="label">페어링 체험</div><div class="value">데모 코드 · 4821</div><p class="subtle">이 코드는 시연용입니다. 기기를 연결하거나 자료를 전송하지 않습니다.</p></div><div class="actions">${button('PC에서 연결 승인 · 데모 →','approvePairing','primary full')}</div>`;
+        if(state.phase==='focus') return `<p class="eyebrow">STEP 1 · 목표 분해</p><h2>어디를 더 파고들고 싶나요?</h2><p class="lead">목표: ${safe(state.goal)}<br>지금 집중할 구성 요소 하나를 고르세요. 나중에 바꿀 수 있어요.</p><div class="stack">${focusOptions.map(([id,name,desc])=>`<button type="button" class="choice ${state.focus===id?'selected':''}" data-focus="${id}" aria-pressed="${state.focus===id}"><strong>${name}</strong><span>${desc}</span></button>`).join('')}</div><div class="actions">${button('다음 →','confirmFocus','primary full')}</div>`;
+        if(state.phase==='decision') return `<p class="eyebrow">STEP 2 · 학습 전에 결정</p><h2>지금 가장 막히는 지점은?</h2><p class="lead">선택한 분야에서 무엇을 먼저 풀어야 할지 확인하면 오늘의 주제를 더 정확히 고를 수 있어요.</p><div class="stack">${focusOptions.map(([id,name,desc])=>`<button type="button" class="choice ${state.bottleneck===id?'selected':''}" data-bottleneck="${id}" aria-pressed="${state.bottleneck===id}"><strong>${name}</strong><span>${desc}</span></button>`).join('')}</div><div class="actions">${button('이 주제로 학습하기 →','confirmDecision','primary full')}</div><p class="subtle">아직 모르겠다면 하나를 골라 시작하고 나중에 바꿀 수 있습니다.</p>`;
+        if(state.phase==='lesson') {const t=topic(),last=state.history[state.history.length-1],adapt=state.day>1&&last?(last.feedback==='hard'?'어제 어려웠던 개념을 더 쉬운 말과 짧은 예시로 다시 볼게요.':last.feedback==='easy'?'어제 쉬웠다면 오늘은 실제 프로젝트에 적용할 상황을 더 깊이 살펴봐요.':'어제 배운 개념을 오늘의 작업 선택과 연결해볼게요.'):'',copy=state.day>1&&last?.feedback==='hard'?[`쉽게 말해, 지금 할 일과 꼭 필요한 정보만 AI에게 전달하는 연습입니다.`,t.example]:t.copy;return `<p class="eyebrow">DAY ${state.day} · 오늘의 학습</p><h2>${t.title}</h2><p class="lead">${adapt||t.why}</p><div class="row"><span class="pill">약 5분</span><span class="subtle">${t.name}</span></div><div class="progress"><span style="width:35%"></span></div><div class="panel soft"><div class="label">${state.day>1?'피드백을 반영한 설명':'오늘의 핵심'}</div>${copy.map(x=>`<p class="lesson-copy">${x}</p>`).join('')}<div class="example">${t.example}</div></div><div class="actions">${button('문제로 확인하기 →','openQuiz','primary full')}</div>`;}
+        if(state.phase==='quiz') {const t=topic();return `<p class="eyebrow">DAY ${state.day} · 이해 확인</p><h2>새 상황에 적용해볼까요?</h2><p class="lead">${t.quiz}</p><div class="stack">${t.answers.map((a,i)=>`<button type="button" class="choice ${state.questionAnswer===String(i)?'selected':''}" data-answer="${i}" aria-pressed="${state.questionAnswer===String(i)}"><strong>${a}</strong></button>`).join('')}</div><div class="actions">${button('답 확인하기','checkAnswer','primary full')}</div>`;}
+        if(state.phase==='quizResult') {const t=topic(),correct=Number(state.questionAnswer)===t.correct;return `<p class="eyebrow">DAY ${state.day} · 문제 결과</p><h2>${correct?'좋아요, 핵심을 잡았어요.':'한 번 더 짚어볼게요.'}</h2><p class="lead">${correct?'다음 세션에서 바로 쓸 수 있는 형태로 생각했어요.':'이 상황에서는 작업 범위와 완료 기준이 드러나는 선택이 도움이 됩니다.'}</p><div class="panel ${correct?'soft':'warm'}"><div class="label">이번 문제의 포인트</div><div class="value">${t.answers[t.correct]}</div><p class="subtle">답을 외우기보다 자신의 프로젝트에 비슷한 상황이 있는지 떠올려보세요.</p></div><div class="actions">${button('다시 풀기','retryQuiz')}${button('실행으로 이어가기 →','openTask','primary')}</div>`;}
+        if(state.phase==='task') {const t=topic();return `<p class="eyebrow">DAY ${state.day} · 선택형 실행</p><h2>내 프로젝트에 적용해볼까요?</h2><p class="lead">학습만 마쳐도 됩니다. 여유가 있다면 작은 task 하나를 해보세요.</p><div class="panel warm"><div class="label">오늘의 task</div><div class="value">${t.task}</div><p class="subtle">완료 여부는 직접 표시합니다. 저장소를 변경하지 않는 체험 화면이에요.</p></div><div class="actions">${button(state.taskDone?'완료 표시됨 ✓':'실행 완료 표시','toggleTask',state.taskDone?'':'primary')}${button('피드백으로 →','openFeedback',state.taskDone?'primary':'')}</div>`;}
+        if(state.phase==='feedback') return `<p class="eyebrow">DAY ${state.day} · 학습 마무리</p><h2>오늘의 학습은 어땠나요?</h2><p class="lead">한 번의 선택이 다음 학습의 설명과 난이도를 바꿉니다.</p><div class="panel"><div class="label">완료한 주제</div><div class="value">${topic().name}</div><p class="subtle">문제 ${state.quizDone?'완료':'건너뜀'} · 실행 task ${state.taskDone?'완료':'선택 안 함'}</p></div><div class="feedback-grid"><button type="button" class="btn ${state.feedback==='hard'?'primary':''}" data-feedback="hard">어려움</button><button type="button" class="btn ${state.feedback==='ok'?'primary':''}" data-feedback="ok">딱 좋음</button><button type="button" class="btn ${state.feedback==='easy'?'primary':''}" data-feedback="easy">쉬움</button></div><div class="actions">${button('다음 학습 미리보기 →','submitFeedback','primary full')}</div>`;
+        if(state.phase==='next') {const message=state.feedback==='hard'?'내일은 더 쉬운 말과 예시로 같은 개념을 다시 살펴봐요.':state.feedback==='easy'?'내일은 한 단계 깊은 사례로 넘어가요.':'내일은 오늘 배운 개념을 다음 작업에 연결해봐요.';return `<p class="eyebrow">DAY ${state.day} · 학습 완료</p><h2>잘 이어가고 있어요.</h2><p class="lead">오늘의 기록이 다음 카드를 조정합니다.</p><div class="panel soft"><div class="label">다음 학습 안내</div><div class="value">${message}</div></div><div class="actions">${button('다음 날 보기 →','nextDay','primary full')}</div><p class="subtle">설정에서 집중 주제를 바꾸거나, 로드맵에서 다른 분야를 선택할 수 있어요.</p>`;}
+        return '';
+      }
+      function roadmap(){return `<p class="eyebrow">ACTIVE ROADMAP</p><h2>${safe(state.goal)}</h2><p class="lead">목표의 구성 요소 중 하나에 집중하고, 필요할 때 전환하세요.</p><div class="stack">${focusOptions.map(([id,name,desc])=>`<div class="panel ${state.bottleneck===id?'soft':''}"><div class="row"><div><div class="value">${name}</div><div class="subtle">${desc}</div></div>${state.bottleneck===id?'<span class="pill">활성</span>':`<button type="button" class="btn small" data-switch="${id}">선택</button>`}</div></div>`).join('')}</div><div class="actions">${button('오늘 학습으로','goHome','primary full')}</div>`;}
+      function progress(){const n=state.history.length;return `<p class="eyebrow">MY LEARNING PATH</p><h2>배운 만큼, 다음이 선명해져요.</h2><p class="lead">숫자보다 어떤 개념이 나에게 맞았는지 살펴보세요.</p><div class="panel dark"><div class="row"><div><div class="label">완료한 학습</div><div class="value" style="font-size:28px">${n}일</div></div><div><div class="label">현재 주제</div><div class="value">${state.bottleneck?topic().name:'선택 전'}</div></div></div></div>${n?`<div class="timeline">${state.history.slice().reverse().map((h,i)=>`<div class="${i===0?'active':''}"><strong>Day ${h.day} · ${safe(h.topic)}</strong><p>문제 ${h.quiz?'완료':'미완료'} · task ${h.task?'완료':'미완료'} · ${h.feedback==='hard'?'어려움':h.feedback==='easy'?'쉬움':'딱 좋음'}</p></div>`).join('')}</div>`:'<p class="empty">아직 완료한 학습이 없습니다. 오늘의 첫 카드를 시작해보세요.</p>'}<div class="actions">${button('오늘 학습으로','goHome','primary full')}</div>`;}
+      function settings(){return `<p class="eyebrow">PREFERENCES</p><h2>내 속도에 맞추기</h2><p class="lead">학습 주기와 집중할 요소를 바꿀 수 있습니다.</p><div class="field"><label for="reminder">학습 알림 시간 · 화면 데모</label><input id="reminder" type="time" value="${safe(state.reminder)}"></div><div class="field"><label for="pace">하루 학습량</label><select id="pace"><option ${state.pace==='5분'?'selected':''}>5분</option><option ${state.pace==='10분'?'selected':''}>10분</option><option ${state.pace==='15분'?'selected':''}>15분</option></select></div><div class="panel soft"><div class="row"><div><div class="value">PC 연결 · 시뮬레이션</div><div class="subtle">실제 QR 연결이나 볼트 읽기는 하지 않습니다.</div></div><button type="button" class="btn small" data-action="togglePc">${state.pc?'연결 해제':'연결'}</button></div></div><div class="actions">${button('학습 주제 바꾸기','changeFocus')}${button('데모 처음부터','reset')}</div><p class="subtle">알림 시간은 이 브라우저에만 저장됩니다. 실제 푸시 알림은 구현되지 않았습니다.</p>`;}
+      document.addEventListener('click',e=>{const nav=e.target.closest('[data-nav]');if(nav){state.view=nav.dataset.nav;save();render();return;}const focus=e.target.closest('[data-focus]');if(focus){state.focus=focus.dataset.focus;save();render();return;}const bottleneck=e.target.closest('[data-bottleneck]');if(bottleneck){state.bottleneck=bottleneck.dataset.bottleneck;save();render();return;}const answer=e.target.closest('[data-answer]');if(answer){state.questionAnswer=answer.dataset.answer;save();render();return;}const feedback=e.target.closest('[data-feedback]');if(feedback){state.feedback=feedback.dataset.feedback;save();render();return;}const sw=e.target.closest('[data-switch]');if(sw){state.bottleneck=sw.dataset.switch;state.focus=sw.dataset.switch;state.phase='lesson';state.view='home';state.questionAnswer='';state.quizDone=false;state.taskDone=false;state.feedback='';save();render();toast('집중 주제를 바꿨어요');return;}const action=e.target.closest('[data-action]');if(!action)return;switch(action.dataset.action){case 'start':state.phase='pairing';break;case 'approvePairing':state.pc=true;state.phase='focus';break;case 'confirmFocus':if(!state.focus){toast('구성 요소 하나를 골라주세요');return;}state.phase='decision';break;case 'confirmDecision':if(!state.bottleneck){toast('막힌 지점 하나를 골라주세요');return;}state.phase='lesson';break;case 'openQuiz':state.phase='quiz';break;case 'checkAnswer':if(state.questionAnswer===''){toast('답 하나를 골라주세요');return;}state.quizDone=true;state.phase='quizResult';break;case 'retryQuiz':state.questionAnswer='';state.phase='quiz';break;case 'openTask':state.phase='task';break;case 'toggleTask':state.taskDone=!state.taskDone;break;case 'openFeedback':state.phase='feedback';break;case 'submitFeedback':if(!state.feedback){toast('오늘의 난이도를 골라주세요');return;}state.history.push({day:state.day,topic:topic().name,quiz:state.quizDone,task:state.taskDone,feedback:state.feedback});state.phase='next';break;case 'nextDay':state.day++;state.phase='lesson';state.questionAnswer='';state.quizDone=false;state.taskDone=false;state.feedback='';break;case 'goHome':state.view='home';break;case 'changeFocus':state.view='home';state.phase='focus';break;case 'togglePc':state.pc=!state.pc;break;case 'reset':if(!confirm('체험 기록을 지우고 처음부터 시작할까요?'))return;state={...defaults};break;}save();render();});
+      document.addEventListener('change',e=>{if(e.target.id==='reminder')state.reminder=e.target.value;if(e.target.id==='pace')state.pace=e.target.value;save();});
+      render();
+    })();
+  </script>
+</body>
+</html>
