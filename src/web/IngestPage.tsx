@@ -1,0 +1,148 @@
+import { useEffect, useState } from "react";
+
+import { SettingsView } from "./SettingsPage.js";
+import { type Card, CATEGORY_LABELS, categoryLabel, isLearningCategory, obsidianLink } from "./studyFlow.js";
+import { useHealth } from "./useHealth.js";
+
+type View = "today" | "settings";
+
+interface Incident {
+  id: string;
+  kind: string;
+  projectSlug: string;
+  month: string;
+  occurredOn: string | null;
+  issueId: string | null;
+  quote: string;
+  sourcePath: string;
+  category: string | null;
+}
+
+/** 명세 8장 순서의 메뉴. 구현되지 않은 메뉴는 단계만 표시한다(docs/ux-flow.md 2.1). */
+const PLANNED: Array<{ ico: string; label: string; stage: string }> = [
+  { ico: "⇣", label: "흡수", stage: "2단계" },
+  { ico: "◇", label: "지도", stage: "4단계" },
+  { ico: "▥", label: "측정", stage: "3단계" },
+  { ico: "▦", label: "주간 정리", stage: "3단계" },
+  { ico: "◎", label: "목표", stage: "4단계" },
+  { ico: "▣", label: "기기", stage: "1단계" },
+];
+
+function viewFromHash(): View { return window.location.hash === "#settings" ? "settings" : "today"; }
+
+/** PC 흡수·관제 화면 `/ingest` */
+export function IngestPage() {
+  const [view, setView] = useState<View>(viewFromHash);
+  const [openCount, setOpenCount] = useState<number | null>(null);
+  const { connection, vaultConfigured } = useHealth();
+  useEffect(() => {
+    const onHash = () => setView(viewFromHash());
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
+  return <div className="app">
+    <aside className="sidebar">
+      <div className="brand"><span className="brand-icon">↗</span>Ingestudy</div>
+      <nav className="side-nav" aria-label="관제 메뉴">
+        <a href="#today" className={view === "today" ? "active" : ""} aria-current={view === "today" ? "page" : undefined}><span className="ico">▤</span>오늘{openCount ? <span className="count">{openCount}</span> : null}</a>
+        {PLANNED.map((item) => <span key={item.label} aria-disabled="true" title={`${item.stage} 예정`}><span className="ico">{item.ico}</span>{item.label}<span className="stage">{item.stage}</span></span>)}
+        <a href="#settings" className={view === "settings" ? "active" : ""} aria-current={view === "settings" ? "page" : undefined}><span className="ico">⚙</span>설정 · 자료 연결</a>
+      </nav>
+      <div className="side-bottom">
+        <div><span className={`dot ${connection === "offline" ? "off" : connection === "checking" ? "wait" : ""}`} style={{ marginRight: 6 }} />{connection === "online" ? "PC 서버 실행 중" : connection === "offline" ? "서버에 연결 안 됨" : "확인 중"}</div>
+        <a href="/study">폰 학습 화면 열기 ↗</a>
+      </div>
+    </aside>
+    <main className="page">
+      {view === "today" ? <TodayView vaultConfigured={vaultConfigured} onCount={setOpenCount} /> : <SettingsView />}
+    </main>
+  </div>;
+}
+
+const FILTERS = ["all", ...Object.keys(CATEGORY_LABELS), "none"] as const;
+type Filter = (typeof FILTERS)[number];
+
+function TodayView({ vaultConfigured, onCount }: { vaultConfigured: boolean | null; onCount: (n: number) => void }) {
+  const [incidents, setIncidents] = useState<Incident[] | null>(null);
+  const [cards, setCards] = useState<Card[] | null>(null);
+  const [filter, setFilter] = useState<Filter>("all");
+  const [error, setError] = useState("");
+  useEffect(() => {
+    Promise.all([
+      fetch("/api/incidents").then((r) => r.json()) as Promise<{ incidents: Incident[] }>,
+      fetch("/api/cards").then((r) => r.json()) as Promise<{ cards: Card[] }>,
+    ]).then(([i, c]) => {
+      setIncidents(i.incidents); setCards(c.cards);
+      onCount(i.incidents.filter((item) => isLearningCategory(item.category)).length);
+    }).catch(() => setError("기록을 불러오지 못했습니다. 서버가 켜져 있는지 확인하세요."));
+  }, [onCount]);
+
+  const list = incidents ?? [];
+  const learning = list.filter((item) => isLearningCategory(item.category)).length;
+  const unclassified = list.filter((item) => !item.category).length;
+  const shown = list.filter((item) => filter === "all" ? true : filter === "none" ? !item.category : item.category === filter);
+  const countOf = (f: Filter) => f === "all" ? list.length : f === "none" ? unclassified : list.filter((item) => item.category === f).length;
+
+  return <>
+    <header className="page-head">
+      <p className="eyebrow">오늘 · 흡수와 관제</p>
+      <h1>기록에서 뽑은 막힘과 오늘의 카드</h1>
+      <p>볼트의 <code>projects/</code>·<code>wiki/</code> 기록에서 뽑은 막힘(Incident)과 분류 제안, 폰으로 보낼 카드 대기열입니다. 분류는 AI 제안이며 원문은 볼트에만 있습니다.</p>
+    </header>
+    {error && <div className="panel alert" role="alert" style={{ marginBottom: 16 }}>{error}</div>}
+    <div className="stats">
+      <div className="stat"><div className="label">뽑은 막힘</div><div className="num">{incidents ? list.length : "—"}</div><div className="hint subtle">미분류 {unclassified}</div></div>
+      <div className="stat"><div className="label">학습 후보 분류</div><div className="num">{incidents ? learning : "—"}</div><div className="hint subtle">개념 부족 · 도구 사용법</div></div>
+      <div className="stat"><div className="label">카드 대기열</div><div className="num">{cards ? cards.length : "—"}</div><div className="hint subtle">폰에서 학습할 카드</div></div>
+      <div className="stat"><div className="label">볼트 연결</div><div className="num" style={{ fontSize: 20, marginTop: 10 }}>{vaultConfigured === null ? "—" : vaultConfigured ? "연결됨" : "미설정"}</div><div className="hint subtle">{vaultConfigured === false ? <a href="#settings">설정에서 경로 넣기</a> : "읽기 전용"}</div></div>
+    </div>
+    <div className="dashboard">
+      <section className="card-panel">
+        <div className="panel-head"><div>
+          <h2>막힘 기록 · 학습 후보</h2>
+          <p className="subtle">개념 부족·도구 사용법은 학습 후보, 절차 누락은 스킬 후보, 결정 대기는 결정 카드 후보가 됩니다(명세 4.1). 채택·보류·버림은 2단계에서 붙습니다.</p>
+        </div></div>
+        <div className="filter" role="group" aria-label="분류 필터">
+          {FILTERS.map((f) => <button key={f} type="button" className={`btn small ${filter === f ? "selected" : ""}`} aria-pressed={filter === f} onClick={() => setFilter(f)}>
+            {f === "all" ? "전체" : f === "none" ? "미분류" : CATEGORY_LABELS[f]} {countOf(f)}</button>)}
+        </div>
+        <div className="panel-body">
+          {!incidents ? <p className="subtle">불러오는 중…</p> : shown.length === 0 ? <p className="subtle">{list.length === 0 ? "아직 뽑은 막힘이 없습니다. 오른쪽 '다음에 할 일'을 따라 볼트를 읽어 주세요." : "이 분류의 막힘이 없습니다."}</p>
+            : shown.map((item) => <article key={item.id} className="incident">
+              <div className="meta">
+                <span className={`pill ${!item.category ? "gray" : isLearningCategory(item.category) ? "" : "amber"}`}>{categoryLabel(item.category)}</span>
+                <span>{item.occurredOn ?? item.month} · {item.projectSlug}</span>
+                {item.issueId && <span className="pill gray">{item.issueId}</span>}
+                <span className="pill gray">{item.kind === "resolved_issue" ? "해결된 이슈" : "작업 방식 메모"}</span>
+              </div>
+              <p className="quote">{item.quote}</p>
+              <a className="src" href={obsidianLink(item.sourcePath)}>{item.sourcePath}</a>
+            </article>)}
+        </div>
+      </section>
+      <div>
+        <section className="card-panel">
+          <div className="panel-head"><div><h2>오늘 카드 상태</h2><p className="subtle">폰은 대기열에서 꺼내 보여 주기만 합니다.</p></div></div>
+          <div className="panel-body">
+            {!cards ? <p className="subtle">불러오는 중…</p> : cards.length === 0 ? <p className="subtle">대기열이 비어 있습니다.</p>
+              : <ol className="subtle" style={{ margin: 0, paddingLeft: 18, display: "grid", gap: 6 }}>{cards.slice(0, 7).map((card) => <li key={card.id} style={{ color: "var(--ink)" }}>{card.title}</li>)}</ol>}
+            {cards && cards.length > 7 && <p className="subtle">외 {cards.length - 7}장</p>}
+            <div className="actions"><a className="btn primary full" href="/study">폰 학습 화면 열기 →</a></div>
+          </div>
+        </section>
+        <section className="card-panel">
+          <div className="panel-head"><div><h2>다음에 할 일</h2><p className="subtle">하루 1회 배치로 돌립니다(호출 상한).</p></div></div>
+          <div className="panel-body">
+            <ol className="subtle" style={{ margin: 0, paddingLeft: 18, display: "grid", gap: 6 }}>
+              <li>{vaultConfigured ? "볼트 경로 설정됨" : <><a href="#settings">설정</a>에서 볼트 경로 넣기</>}</li>
+              <li><code>npm run scan</code> — 바뀐 파일만 읽어 막힘 뽑기</li>
+              <li><code>npm run classify</code> — 미분류 막힘 분류{unclassified ? ` (${unclassified}건 남음)` : ""}</li>
+              <li><code>npm run generate</code> — 학습 후보로 카드 만들기</li>
+            </ol>
+          </div>
+        </section>
+        <div className="notice" style={{ marginTop: 16 }}>결정 카드(4단계), 폰 연결 상태(1단계), 주간 정리(3단계)는 아직 없습니다.</div>
+      </div>
+    </div>
+  </>;
+}
