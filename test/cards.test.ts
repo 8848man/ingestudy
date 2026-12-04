@@ -1,0 +1,61 @@
+import type { AddressInfo } from "node:net";
+import { describe, expect, it } from "vitest";
+import { Store } from "../src/core/db/store.js";
+import { ingestIncidents } from "../src/core/pipeline.js";
+import { FsVaultReader } from "../src/core/vault/reader.js";
+import { LearningWorker } from "../src/core/ai/worker.js";
+import { generateCards, parseCard } from "../src/core/ai/cards.js";
+import type { AiRunner } from "../src/core/ai/runner.js";
+import { createServer } from "../src/server/app.js";
+import { copyFixtureVault } from "./helpers.js";
+
+const draft = { title: "합성 카드", reason: "합성 문제에서 막혔다", explanation: "두 단계를 확인한다", example: "예시 상황", question: "새 상황에 어떻게 적용할까?", rubric: ["원인을 찾는다", "재발을 막는다"], modelAnswer: "원인을 찾고 재발을 막는다" };
+
+describe("카드와 평가", () => {
+  it("필수 필드와 2~4개 평가 기준을 검증한다", () => {
+    expect(parseCard(JSON.stringify(draft))).toEqual(draft);
+    expect(() => parseCard(JSON.stringify({ ...draft, rubric: ["하나"] }))).toThrow();
+  });
+
+  it("합성 사건에서 카드를 만들고 답안·평가·피드백을 저장한다", async () => {
+    const fixture = copyFixtureVault();
+    const store = new Store();
+    let server: ReturnType<typeof createServer> | undefined;
+    try {
+      await ingestIncidents(new FsVaultReader(fixture.root), store);
+      const incident = store.activeIncidents()[0]!;
+      store.setIncidentCategory(incident.id, "concept_gap", 0.9, new Date().toISOString());
+      const runner: AiRunner = { name: "fake-cli", async run(req) {
+        return { ok: true, tool: "fake-cli", durationMs: 1, output: req.kind === "generate_set" ? JSON.stringify(draft) : JSON.stringify({ criteria: [
+          { criterion: "원인을 찾는다", status: "충족", evidence: "원인을 제시함" },
+          { criterion: "재발을 막는다", status: "부분", evidence: "방지책이 모호함" },
+        ] }) };
+      } };
+      const worker = new LearningWorker(store, runner, 10);
+      expect(await generateCards(store, worker)).toEqual({ generated: 1, failed: 0, deferred: 0 });
+      expect(await generateCards(store, worker)).toEqual({ generated: 0, failed: 0, deferred: 0 });
+      server = createServer({ store, worker, webDir: null, vaultConfigured: true });
+      await new Promise<void>((resolve) => server!.listen(0, "127.0.0.1", resolve));
+      const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      const cards = await (await fetch(`${base}/api/cards`)).json() as { cards: Array<{ id: string; rubric: string[] }> };
+      expect(cards.cards).toHaveLength(1);
+      expect(cards.cards[0]?.rubric).toEqual(draft.rubric);
+      const saved = await fetch(`${base}/api/answers`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cardId: cards.cards[0]!.id, answer: "원인을 제시한다" }) });
+      expect(saved.status).toBe(202);
+      const { id } = await saved.json() as { id: number };
+      await viWait(() => store.getAnswer(id)?.evaluation_status === "done");
+      expect(store.getAnswer(id)?.evaluation_json).toContain("재발을 막는다");
+      const feedback = await fetch(`${base}/api/answers/${id}/feedback`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ feedback: "어려움", note: "예시 추가" }) });
+      expect(feedback.status).toBe(200);
+      expect(store.getAnswer(id)?.feedback_note).toBe("예시 추가");
+    } finally { server?.close(); store.close(); fixture.cleanup(); }
+  });
+});
+
+async function viWait(check: () => boolean): Promise<void> {
+  for (let i = 0; i < 100; i++) {
+    if (check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error("평가 완료 대기 시간 초과");
+}
