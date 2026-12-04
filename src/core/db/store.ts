@@ -294,11 +294,11 @@ export class Store {
     return this.db.prepare("SELECT * FROM incident ORDER BY id").all() as unknown as IncidentRow[];
   }
 
-  /** 호출 전 자리를 예약한다. 실패한 호출도 하루 상한에 포함한다. */
+  /** 호출 전 자리를 예약한다. 실행 전 도구 탐색 실패만 하루 상한에서 제외한다. */
   reserveJob(kind: AiJobKind, trigger: AiJobTrigger, tool: string, day: string, limit: number, now: string): number | null {
     this.db.exec("BEGIN IMMEDIATE");
     try {
-      const count = this.db.prepare("SELECT count(*) AS count FROM generation_job WHERE day = ?").get(day) as { count: number };
+      const count = this.db.prepare("SELECT count(*) AS count FROM generation_job WHERE day = ? AND (error_code IS NULL OR error_code <> 'not_configured')").get(day) as { count: number };
       if (count.count >= limit) {
         this.db.exec("COMMIT");
         return null;
