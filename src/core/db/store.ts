@@ -1,0 +1,192 @@
+import { DatabaseSync } from "node:sqlite";
+import type { IncidentDraft } from "../incident/types.js";
+
+/**
+ * 로컬 SQLite 저장소 (명세 11장의 일부: Source·Incident).
+ * 볼트는 원본, 이 DB는 파생본이다. 볼트 파일이 바뀌면 파생 레코드를 갱신하고 이전 버전은 남긴다.
+ */
+
+export interface SourceRow {
+  id: number;
+  path: string;
+  kind: string;
+  mtime_ms: number;
+  size: number;
+  sha256: string;
+  fetched_at: string;
+  version: number;
+  deleted_at: string | null;
+}
+
+export interface IncidentRow {
+  id: string;
+  source_id: number;
+  source_path: string;
+  kind: string;
+  project_slug: string;
+  month: string;
+  occurred_on: string | null;
+  issue_id: string | null;
+  quote: string;
+  links_json: string;
+  category: string | null;
+  confidence: number | null;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+  version: number;
+  superseded_at: string | null;
+}
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS source (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  path TEXT NOT NULL UNIQUE,
+  kind TEXT NOT NULL DEFAULT 'vault_note',
+  mtime_ms REAL NOT NULL,
+  size INTEGER NOT NULL,
+  sha256 TEXT NOT NULL,
+  fetched_at TEXT NOT NULL,
+  version INTEGER NOT NULL DEFAULT 1,
+  deleted_at TEXT
+);
+CREATE TABLE IF NOT EXISTS incident (
+  id TEXT PRIMARY KEY,
+  source_id INTEGER NOT NULL REFERENCES source(id),
+  source_path TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  project_slug TEXT NOT NULL,
+  month TEXT NOT NULL,
+  occurred_on TEXT,
+  issue_id TEXT,
+  quote TEXT NOT NULL,
+  links_json TEXT NOT NULL,
+  category TEXT,
+  confidence REAL,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  version INTEGER NOT NULL DEFAULT 1,
+  superseded_at TEXT
+);
+CREATE INDEX IF NOT EXISTS incident_source ON incident(source_id);
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+`;
+
+export class Store {
+  readonly db: DatabaseSync;
+
+  constructor(file: string = ":memory:") {
+    this.db = new DatabaseSync(file);
+    this.db.exec("PRAGMA foreign_keys = ON;");
+    this.db.exec(SCHEMA);
+  }
+
+  close(): void {
+    this.db.close();
+  }
+
+  getMeta(key: string): string | undefined {
+    const r = this.db.prepare("SELECT value FROM meta WHERE key = ?").get(key) as { value: string } | undefined;
+    return r?.value;
+  }
+
+  setMeta(key: string, value: string): void {
+    this.db.prepare("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, value);
+  }
+
+  allSources(): SourceRow[] {
+    return this.db.prepare("SELECT * FROM source ORDER BY path").all() as unknown as SourceRow[];
+  }
+
+  getSource(path: string): SourceRow | undefined {
+    return this.db.prepare("SELECT * FROM source WHERE path = ?").get(path) as unknown as SourceRow | undefined;
+  }
+
+  /** 새 Source를 넣거나, 내용이 바뀐 Source의 해시·버전을 올린다. id를 돌려준다. */
+  upsertSource(info: { path: string; mtimeMs: number; size: number; sha256: string }, now: string): number {
+    const prev = this.getSource(info.path);
+    if (!prev) {
+      const r = this.db
+        .prepare("INSERT INTO source (path, mtime_ms, size, sha256, fetched_at) VALUES (?, ?, ?, ?, ?)")
+        .run(info.path, info.mtimeMs, info.size, info.sha256, now);
+      return Number(r.lastInsertRowid);
+    }
+    const contentChanged = prev.sha256 !== info.sha256 || prev.deleted_at !== null;
+    this.db
+      .prepare(
+        "UPDATE source SET mtime_ms = ?, size = ?, sha256 = ?, fetched_at = ?, version = version + ?, deleted_at = NULL WHERE id = ?",
+      )
+      .run(info.mtimeMs, info.size, info.sha256, now, contentChanged ? 1 : 0, prev.id);
+    return prev.id;
+  }
+
+  /** 내용은 같고 수정 시각만 바뀐 경우: 시각만 맞춘다. */
+  touchSource(id: number, mtimeMs: number, size: number): void {
+    this.db.prepare("UPDATE source SET mtime_ms = ?, size = ? WHERE id = ?").run(mtimeMs, size, id);
+  }
+
+  markSourceDeleted(id: number, now: string): void {
+    this.db.prepare("UPDATE source SET deleted_at = ? WHERE id = ?").run(now, id);
+    this.db
+      .prepare("UPDATE incident SET superseded_at = ? WHERE source_id = ? AND superseded_at IS NULL")
+      .run(now, id);
+  }
+
+  /**
+   * 한 Source에서 파싱한 Incident 목록을 반영한다.
+   * - 같은 id가 이미 있으면 그대로 둔다(분류 등 사용자 수정 보존).
+   * - 새 id는 넣는다.
+   * - 이번 파싱에 없는 기존 id는 지우지 않고 superseded_at을 채운다(이전 버전 보존).
+   */
+  replaceIncidents(sourceId: number, sourcePath: string, drafts: IncidentDraft[], now: string): { inserted: number; superseded: number; kept: number } {
+    const existing = this.db
+      .prepare("SELECT id, superseded_at FROM incident WHERE source_id = ?")
+      .all(sourceId) as unknown as Array<{ id: string; superseded_at: string | null }>;
+    const existingIds = new Map(existing.map((r) => [r.id, r.superseded_at]));
+    const nextIds = new Set(drafts.map((d) => d.id));
+    let inserted = 0;
+    let superseded = 0;
+    let kept = 0;
+    const insert = this.db.prepare(
+      `INSERT INTO incident (id, source_id, source_path, kind, project_slug, month, occurred_on, issue_id, quote, links_json,
+        category, confidence, created_by, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, 'adapter', ?, ?)`,
+    );
+    const revive = this.db.prepare("UPDATE incident SET superseded_at = NULL, updated_at = ?, version = version + 1 WHERE id = ?");
+    const supersede = this.db.prepare("UPDATE incident SET superseded_at = ?, updated_at = ? WHERE id = ?");
+    this.db.exec("BEGIN");
+    try {
+      for (const d of drafts) {
+        if (existingIds.has(d.id)) {
+          if (existingIds.get(d.id) !== null) revive.run(now, d.id);
+          kept++;
+          continue;
+        }
+        insert.run(d.id, sourceId, sourcePath, d.kind, d.projectSlug, d.month, d.occurredOn, d.issueId, d.quote, JSON.stringify(d.links), now, now);
+        inserted++;
+      }
+      for (const [id, sup] of existingIds) {
+        if (!nextIds.has(id) && sup === null) {
+          supersede.run(now, now, id);
+          superseded++;
+        }
+      }
+      this.db.exec("COMMIT");
+    } catch (e) {
+      this.db.exec("ROLLBACK");
+      throw e;
+    }
+    return { inserted, superseded, kept };
+  }
+
+  activeIncidents(): IncidentRow[] {
+    return this.db
+      .prepare("SELECT * FROM incident WHERE superseded_at IS NULL ORDER BY occurred_on DESC, id")
+      .all() as unknown as IncidentRow[];
+  }
+
+  allIncidents(): IncidentRow[] {
+    return this.db.prepare("SELECT * FROM incident ORDER BY id").all() as unknown as IncidentRow[];
+  }
+}

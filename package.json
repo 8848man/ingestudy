@@ -1,0 +1,31 @@
+{
+  "name": "ingestudy",
+  "version": "0.0.1",
+  "private": true,
+  "description": "작업 기록에서 막힌 것을 학습 카드로 바꾸는 개인 학습 비서",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "build": "tsc -p tsconfig.server.json && vite build",
+    "test": "vitest run",
+    "start": "node dist/server/server/index.js",
+    "scan": "node dist/server/cli/scan.js"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^4.7.0",
+    "typescript": "^5.9.3",
+    "vite": "^6.4.6",
+    "vitest": "^3.2.7"
+  },
+  "dependencies": {
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  }
+}
