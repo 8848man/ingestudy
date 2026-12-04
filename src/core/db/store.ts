@@ -152,6 +152,12 @@ CREATE TABLE IF NOT EXISTS card (
   source_path TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS card_queue (
+  card_id TEXT PRIMARY KEY REFERENCES card(id),
+  position INTEGER NOT NULL UNIQUE,
+  status TEXT NOT NULL DEFAULT 'pending',
+  batch_id TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS answer (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   card_id TEXT NOT NULL REFERENCES card(id),
@@ -184,6 +190,8 @@ export class Store {
     this.db = new DatabaseSync(file);
     this.db.exec("PRAGMA foreign_keys = ON;");
     this.db.exec(SCHEMA);
+    this.db.exec(`INSERT OR IGNORE INTO card_queue (card_id, position, batch_id)
+      SELECT id, rowid, 'legacy' FROM card WHERE id NOT IN (SELECT card_id FROM card_queue)`);
   }
 
   close(): void {
@@ -342,13 +350,38 @@ export class Store {
     this.db.prepare(`INSERT INTO card (id, incident_id, title, reason, explanation, example, question, rubric_json, model_answer, source_path, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .run(card.id, card.incident_id, card.title, card.reason, card.explanation, card.example, card.question, card.rubric_json, card.model_answer, card.source_path, now);
+    const next = this.db.prepare("SELECT COALESCE(max(position), 0) + 1 AS position FROM card_queue").get() as { position: number };
+    this.db.prepare("INSERT INTO card_queue (card_id, position, batch_id) VALUES (?, ?, ?)").run(card.id, next.position, "batch");
   }
 
   activeCards(): CardRow[] {
-    return this.db.prepare(`SELECT card.* FROM card JOIN incident ON incident.id = card.incident_id
-      WHERE incident.superseded_at IS NULL AND card.rowid =
-        (SELECT max(next.rowid) FROM card next WHERE next.incident_id = card.incident_id)
-      ORDER BY card.created_at, card.id`).all() as unknown as CardRow[];
+    return this.db.prepare(`SELECT card.* FROM card JOIN card_queue queue ON queue.card_id = card.id
+      JOIN incident ON incident.id = card.incident_id
+      WHERE incident.superseded_at IS NULL AND queue.status = 'pending'
+      ORDER BY queue.position`).all() as unknown as CardRow[];
+  }
+
+  /** 완료한 카드까지 보존하고, 피드백이 바뀐 지점 뒤의 대기 카드만 교체한다. */
+  replaceQueueAfter(cardId: string, cards: Array<Omit<CardRow, "created_at"> >, batchId: string, now: string): void {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const row = this.db.prepare("SELECT position FROM card_queue WHERE card_id = ? AND status = 'pending'").get(cardId) as { position: number } | undefined;
+      if (!row) throw new Error("대기열에서 현재 카드를 찾을 수 없습니다.");
+      this.db.prepare("UPDATE card_queue SET status = 'discarded' WHERE position > ? AND status = 'pending'").run(row.position);
+      this.db.prepare("UPDATE card_queue SET status = 'studied' WHERE card_id = ?").run(cardId);
+      let position = (this.db.prepare("SELECT COALESCE(max(position), 0) AS position FROM card_queue").get() as { position: number }).position;
+      for (const card of cards) {
+        this.db.prepare(`INSERT INTO card (id, incident_id, title, reason, explanation, example, question, rubric_json, model_answer, source_path, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(card.id, card.incident_id, card.title, card.reason, card.explanation,
+          card.example, card.question, card.rubric_json, card.model_answer, card.source_path, now);
+        this.db.prepare("INSERT INTO card_queue (card_id, position, batch_id) VALUES (?, ?, ?)").run(card.id, ++position, batchId);
+      }
+      this.db.exec("COMMIT");
+    } catch (error) { this.db.exec("ROLLBACK"); throw error; }
+  }
+
+  completeQueueCard(cardId: string): void {
+    this.db.prepare("UPDATE card_queue SET status = 'studied' WHERE card_id = ? AND status = 'pending'").run(cardId);
   }
 
   getCard(id: string): CardRow | undefined {

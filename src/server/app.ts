@@ -70,7 +70,7 @@ export function createServer(deps: ServerDeps): http.Server {
     if (req.method === "POST" && url.pathname === "/api/answers") {
       try {
         const body = await readJson(req);
-        if (typeof body.cardId !== "string" || typeof body.answer !== "string" || !body.answer.trim() || body.answer.length > 4000 || !deps.store.getCard(body.cardId)) {
+        if (typeof body.cardId !== "string" || typeof body.answer !== "string" || !body.answer.trim() || body.answer.length > 4000 || !deps.store.activeCards().some((card) => card.id === body.cardId)) {
           return sendJson(res, 400, { error: "invalid_answer" });
         }
         const id = deps.store.saveAnswer(body.cardId, body.answer.trim(), new Date().toISOString());
@@ -93,6 +93,7 @@ export function createServer(deps: ServerDeps): http.Server {
         const followUp = body.feedback !== "딱 좋음";
         if (!deps.store.createFeedback(id, body.feedback as string, typeof body.note === "string" ? body.note : null, followUp,
           typeof body.reason === "string" ? body.reason : null)) return sendJson(res, 409, { error: "feedback_exists" });
+        if (!followUp) deps.store.completeQueueCard(deps.store.getAnswer(id)!.card_id);
         const worker = deps.getWorker?.() ?? deps.worker;
         if (followUp && worker) void generateFollowUp(deps.store, worker, id);
         else if (followUp) deps.store.finishFollowUp(id, "deferred", null, "학습 작업자가 설정되지 않았습니다.");

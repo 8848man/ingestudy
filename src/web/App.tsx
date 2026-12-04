@@ -54,10 +54,8 @@ function StudyPage() {
   async function refreshCards(nextId: string | null) {
     const data = await (await fetch("/api/cards")).json() as { cards: Card[] };
     setCards(data.cards);
-    if (nextId) {
-      const index = data.cards.findIndex((item) => item.id === nextId);
-      if (index >= 0) { setSelected(index); setAnswer(""); setSubmitted(null); setNote(""); setFeedbackReason(""); setAppealReason(""); }
-    }
+    const index = nextId ? data.cards.findIndex((item) => item.id === nextId) : 0;
+    setSelected(Math.max(0, index)); setAnswer(""); setSubmitted(null); setNote(""); setFeedbackReason(""); setAppealReason("");
   }
 
   async function submitAnswer() {
@@ -74,6 +72,7 @@ function StudyPage() {
     if (res.ok) {
       const data = await (await fetch(`/api/answers/${submitted.id}`)).json() as { answer: AnswerState };
       setSubmitted(data.answer);
+      if (value === "딱 좋음") await refreshCards(null);
     }
     else setError("피드백 저장에 실패했습니다.");
   }

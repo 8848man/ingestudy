@@ -4,7 +4,7 @@ import { Store } from "../src/core/db/store.js";
 import { ingestIncidents } from "../src/core/pipeline.js";
 import { FsVaultReader } from "../src/core/vault/reader.js";
 import { LearningWorker } from "../src/core/ai/worker.js";
-import { generateCards, parseCard } from "../src/core/ai/cards.js";
+import { generateCards, generateFollowUp, parseCard, parseCardSet } from "../src/core/ai/cards.js";
 import type { AiRunner } from "../src/core/ai/runner.js";
 import { createServer } from "../src/server/app.js";
 import { copyFixtureVault } from "./helpers.js";
@@ -15,6 +15,34 @@ describe("카드와 평가", () => {
   it("필수 필드와 2~4개 평가 기준을 검증한다", () => {
     expect(parseCard(JSON.stringify(draft))).toEqual(draft);
     expect(() => parseCard(JSON.stringify({ ...draft, rubric: ["하나"] }))).toThrow();
+  });
+
+  it("피드백 뒤쪽 대기열만 새 세트로 교체하고 이전 카드는 보존한다", async () => {
+    const fixture = copyFixtureVault();
+    const store = new Store();
+    try {
+      await ingestIncidents(new FsVaultReader(fixture.root), store);
+      const incident = store.activeIncidents()[0]!;
+      store.setIncidentCategory(incident.id, "concept_gap", 0.9, new Date().toISOString());
+      const now = new Date().toISOString();
+      const base = { incident_id: incident.id, reason: draft.reason, explanation: draft.explanation,
+        example: draft.example, question: draft.question, rubric_json: JSON.stringify(draft.rubric),
+        model_answer: draft.modelAnswer, source_path: incident.source_path };
+      store.saveCard({ ...base, id: "first", title: "첫 카드" }, now);
+      store.saveCard({ ...base, id: "second", title: "뒤쪽 카드" }, now);
+      const answerId = store.saveAnswer("first", "합성 답변", now);
+      store.createFeedback(answerId, "어려움", null, true, null);
+      const runner: AiRunner = { name: "fake-cli", async run() {
+        return { ok: true, tool: "fake-cli", durationMs: 1,
+          output: JSON.stringify(Array.from({ length: 5 }, (_, i) => ({ ...draft, title: `새 카드 ${i + 1}` }))) };
+      } };
+      expect(parseCardSet(JSON.stringify([draft, draft]))).toHaveLength(2);
+      await generateFollowUp(store, new LearningWorker(store, runner, 10), answerId);
+      expect(store.activeCards().map((card) => card.title)).toEqual(["새 카드 1", "새 카드 2", "새 카드 3", "새 카드 4", "새 카드 5"]);
+      expect(store.getCard("first")?.title).toBe("첫 카드");
+      expect(store.getCard("second")?.title).toBe("뒤쪽 카드");
+      expect(store.getFollowUp(answerId)?.status).toBe("ready");
+    } finally { store.close(); fixture.cleanup(); }
   });
 
   it("합성 사건에서 카드를 만들고 답안·평가·피드백을 저장한다", async () => {

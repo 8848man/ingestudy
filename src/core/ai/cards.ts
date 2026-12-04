@@ -32,6 +32,13 @@ export function parseCard(output: string): CardDraft {
   return v as unknown as CardDraft;
 }
 
+export function parseCardSet(output: string): CardDraft[] {
+  const value: unknown = JSON.parse(output.trim().replace(/^```(?:json)?\s*|\s*```$/g, ""));
+  if (!Array.isArray(value)) return [parseCard(output)];
+  if (value.length < 1 || value.length > 7) throw new Error("카드 세트는 1~7장이어야 합니다.");
+  return value.map((item) => parseCard(JSON.stringify(item)));
+}
+
 export function parseEvaluation(output: string, rubric: string[]): Evaluation {
   const v = parseObject(output);
   if (!Array.isArray(v.criteria) || v.criteria.length !== rubric.length) throw new Error("평가 항목 수가 기준표와 다릅니다.");
@@ -48,13 +55,14 @@ function cardId(incidentId: string): string {
   return createHash("sha256").update(incidentId).digest("hex").slice(0, 24);
 }
 
-export async function generateCards(store: Store, worker: LearningWorker, maxCards = 3): Promise<{ generated: number; failed: number; deferred: number }> {
+export async function generateCards(store: Store, worker: LearningWorker, maxCards = 6): Promise<{ generated: number; failed: number; deferred: number }> {
   const candidates = store.activeIncidents().filter((i) =>
     (i.category === "concept_gap" || i.category === "tool_usage") && !store.cardForIncident(i.id));
   let generated = 0;
   let failed = 0;
   let deferred = 0;
-  for (let i = 0; i < Math.min(candidates.length, maxCards); i++) {
+  const available = Math.max(0, maxCards - store.activeCards().length);
+  for (let i = 0; i < Math.min(candidates.length, available); i++) {
     const incident: IncidentRow = candidates[i]!;
     const prompt = `다음 막힘에서 학습 카드 1장을 만드세요. 확인되지 않은 사실은 단정하지 말고, 제공된 근거 밖의 구체적 프로젝트 정보는 만들지 마세요. JSON 객체만 출력하세요. 키: title, reason, explanation, example, question, rubric(문자열 2~4개), modelAnswer. question은 새로운 상황에 적용하는 서술형 문제로, modelAnswer는 rubric의 모든 요소를 충족하게 하세요.\n분류: ${incident.category}\n막힘: ${incident.quote.slice(0, 2000)}`;
     const result = await worker.run({ kind: "generate_set", trigger: "batch", prompt });
@@ -84,7 +92,7 @@ export async function evaluateAnswer(store: Store, worker: LearningWorker, answe
   } catch { store.setEvaluation(answerId, null); }
 }
 
-/** 원래 카드와 판정은 보존하고, 피드백을 반영한 후속 카드 한 장을 만든다. */
+/** 원래 카드와 판정은 보존하고, 피드백을 반영해 대기열의 뒤쪽 세트를 교체한다. */
 export async function generateFollowUp(store: Store, worker: LearningWorker, answerId: number): Promise<void> {
   const answer = store.getAnswer(answerId);
   const card = answer && store.getCard(answer.card_id);
@@ -94,19 +102,23 @@ export async function generateFollowUp(store: Store, worker: LearningWorker, ans
     : feedback === "쉬움" ? "같은 개념의 다음 난이도 적용 문제를 내세요."
     : feedback === "이미 앎" ? "기존 설명을 반복하지 말고 이해 확인용 새 적용 문제 한 개를 내세요."
     : "주제가 안 맞음이면 같은 근거에서 더 적절한 학습 주제를 고르고, 설명이 별로이면 설명 방식과 예시를 바꾸세요.";
-  const prompt = `학습 피드백을 반영해 후속 카드 1장을 만드세요. JSON 객체만 출력하세요. 키: title, reason, explanation, example, question, rubric(문자열 2~4개), modelAnswer. 근거에 없는 프로젝트 사실을 만들지 마세요. ${direction}\n기존 카드: ${JSON.stringify({ title: card.title, explanation: card.explanation, question: card.question })}\n피드백: ${feedback}\n도움 안 됨 이유: ${store.getFollowUp(answerId)?.reason ?? "없음"}\n메모: ${answer.feedback_note ?? "없음"}\n평가: ${answer.evaluation_json ?? "없음"}`;
+  const remaining = store.activeCards().filter((item) => item.id !== card.id).slice(0, 6);
+  const prompt = `학습 피드백을 반영해 다음 카드 세트 5~7장을 JSON 배열로 만드세요. 각 객체의 키: title, reason, explanation, example, question, rubric(문자열 2~4개), modelAnswer. 근거에 없는 프로젝트 사실을 만들지 마세요. ${direction}\n기존 카드: ${JSON.stringify({ title: card.title, explanation: card.explanation, question: card.question })}\n뒤쪽 대기열의 학습 주제: ${JSON.stringify(remaining.map((item) => item.title))}\n피드백: ${feedback}\n도움 안 됨 이유: ${store.getFollowUp(answerId)?.reason ?? "없음"}\n메모: ${answer.feedback_note ?? "없음"}\n평가: ${answer.evaluation_json ?? "없음"}`;
   const result = await worker.run({ kind: "generate_set", trigger: "feedback", prompt });
   if (!result.ok || !result.output) {
     store.finishFollowUp(answerId, result.error?.code === "limit" ? "deferred" : "failed", null, result.error?.message ?? "후속 카드를 만들 수 없습니다.");
     return;
   }
   try {
-    const draft = parseCard(result.output);
-    const id = createHash("sha256").update(`follow-up:${answerId}`).digest("hex").slice(0, 24);
-    store.saveCard({ id, incident_id: card.incident_id, title: draft.title, reason: draft.reason, explanation: draft.explanation,
+    const drafts = parseCardSet(result.output);
+    const cards = drafts.map((draft, index) => ({
+      id: createHash("sha256").update(`follow-up:${answerId}:${index}`).digest("hex").slice(0, 24),
+      incident_id: card.incident_id, title: draft.title, reason: draft.reason, explanation: draft.explanation,
       example: draft.example, question: draft.question, rubric_json: JSON.stringify(draft.rubric),
-      model_answer: draft.modelAnswer, source_path: card.source_path }, new Date().toISOString());
-    store.finishFollowUp(answerId, "ready", id, null);
+      model_answer: draft.modelAnswer, source_path: card.source_path,
+    }));
+    store.replaceQueueAfter(card.id, cards, `feedback:${answerId}`, new Date().toISOString());
+    store.finishFollowUp(answerId, "ready", cards[0]!.id, null);
   } catch {
     store.finishFollowUp(answerId, "failed", null, "후속 카드 형식이 올바르지 않습니다.");
   }
