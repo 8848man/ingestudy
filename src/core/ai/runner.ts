@@ -1,10 +1,6 @@
-/**
- * AI 호출 어댑터 자리 (명세 13장).
- *
- * 학습 작업자는 API 키 없이 로컬 실행 도구를 헤드리스로 부르는 어댑터(기본 `claude -p`, 대안 `codex exec`)를
- * 이 인터페이스 뒤에 둔다. 2차 사용자 단계에서는 API 어댑터를 같은 인터페이스로 붙인다.
- * 이 PR에는 실제 호출 구현이 없다. 막힘 분류·카드 세트 생성·평가는 다음 PR에서 구현한다.
- */
+import { spawn } from "node:child_process";
+
+/** 학습 작업자 호출은 이 어댑터를 거친다. CLI에는 필요한 프롬프트만 stdin으로 전달한다. */
 
 export type AiJobKind = "classify" | "generate_set" | "evaluate";
 export type AiJobTrigger = "batch" | "feedback" | "incident";
@@ -30,6 +26,50 @@ export interface AiRunResult {
 export interface AiRunner {
   readonly name: string;
   run(req: AiRunRequest): Promise<AiRunResult>;
+}
+
+/** 테스트에서 실행 도구를 대체할 수 있도록 프로세스 호출 경계를 분리한다. */
+export type CliExecutor = (command: string, args: string[], prompt: string, timeoutMs: number) => Promise<{ stdout: string; code: number | null; timedOut: boolean }>;
+
+export const executeCli: CliExecutor = (command, args, prompt, timeoutMs) => new Promise((resolve, reject) => {
+  const child = spawn(command, args, { shell: false, windowsHide: true, stdio: ["pipe", "pipe", "ignore"] });
+  let stdout = "";
+  let timedOut = false;
+  const maxOutput = 1024 * 1024;
+  const timer = setTimeout(() => { timedOut = true; child.kill(); }, timeoutMs);
+  child.stdout.setEncoding("utf8");
+  child.stdout.on("data", (chunk: string) => {
+    stdout += chunk;
+    if (stdout.length > maxOutput) child.kill();
+  });
+  child.on("error", (error) => { clearTimeout(timer); reject(error); });
+  child.on("close", (code) => { clearTimeout(timer); resolve({ stdout, code, timedOut }); });
+  child.stdin.end(prompt);
+});
+
+export class CliRunner implements AiRunner {
+  readonly name: string;
+  private readonly command: string;
+  private readonly args: string[];
+
+  constructor(tool: "claude" | "codex" = "claude", private readonly execute: CliExecutor = executeCli) {
+    this.command = tool;
+    this.args = tool === "claude" ? ["-p"] : ["exec", "-"];
+    this.name = `${tool}-cli`;
+  }
+
+  async run(req: AiRunRequest): Promise<AiRunResult> {
+    const start = Date.now();
+    try {
+      const result = await this.execute(this.command, this.args, req.prompt, req.timeoutMs ?? 120_000);
+      const durationMs = Date.now() - start;
+      if (result.timedOut) return { ok: false, tool: this.name, durationMs, error: { code: "timeout", message: "실행 시간이 초과되었습니다." } };
+      if (result.code !== 0 || !result.stdout.trim()) return { ok: false, tool: this.name, durationMs, error: { code: "failed", message: `실행 도구가 결과 없이 종료되었습니다 (code: ${result.code ?? "unknown"}).` } };
+      return { ok: true, tool: this.name, durationMs, output: result.stdout.trim() };
+    } catch (error) {
+      return { ok: false, tool: this.name, durationMs: Date.now() - start, error: { code: "failed", message: error instanceof Error ? error.message : "실행 도구를 시작할 수 없습니다." } };
+    }
+  }
 }
 
 /** 아직 어댑터를 고르지 않은 상태. 항상 not_configured로 실패한다. */

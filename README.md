@@ -49,15 +49,21 @@ PC에서 도는 로컬 서버 하나(TypeScript: Node + React + SQLite)가 두 �
 
 ## 0단계 진행 상황
 
-### 지금 되는 것 (PR #1 병합)
+### 지금 되는 것 (PR #1 병합, 학습 작업자 PR 진행 중)
 - 볼트 읽기 어댑터: `projects/`·`wiki/` 아래 `.md`만 읽기 전용으로 읽습니다. 수정 시각·해시를 비교해 바뀐 파일만 처리합니다.
 - Incident 파서: 프로젝트 월별 기록(`작업 방식 메모`·`해결된 이슈`)에서 막힘을 원문 그대로 뽑아 로컬 SQLite에 저장합니다. 기록이 바뀌면 이전 레코드는 지우지 않고 대체됨으로 남깁니다.
 - 로컬 서버(`127.0.0.1`에서만 열림)와 뽑은 막힘을 보여 주는 화면 하나.
-- AI 어댑터 인터페이스(`AiRunner`) 자리. **실제 AI 호출은 아직 없습니다.**
+- AI 어댑터를 통한 로컬 CLI 막힘 분류와 호출 기록. 실행 도구가 설치·로그인된 환경에서 동작합니다.
 - 합성 fixture(`test/fixtures/`)로 돌리는 시험.
 
 ### 아직 없는 것
-막힘 분류, 학습 카드·문제·평가 생성(AI 학습 작업자), 학습·피드백 화면, 폰 PWA. 위 단계 순서대로 만듭니다.
+학습 카드·문제·평가 생성과 저장, 학습·피드백 화면, 폰 PWA. 위 단계 순서대로 만듭니다.
+
+### 학습 작업자
+
+- `npm run classify`는 증분 스캔 뒤 미분류 막힘만 로컬 `claude -p`로 분류하고 다섯 분류의 제안 결과를 SQLite에 남깁니다. `INGESTUDY_AI_TOOL=codex`로 `codex exec -`를 선택할 수 있습니다.
+- 호출은 하루 상한(기본 20회)을 적용하고 `GenerationJob`에 종류·트리거·도구·소요 시간·결과·실패 사유를 기록합니다. 실패하거나 상한에 걸린 막힘은 다음 실행에 남습니다.
+- 실행 도구가 설치·로그인되어 있어야 실제 호출이 됩니다. 합성 fixture 시험은 CLI를 대체하여 검증하므로 실제 계정 호출은 검증하지 않았습니다. 카드 세트 생성·평가의 호출 경로는 준비했지만 화면과 저장 모델은 후속 PR 범위입니다.
 
 ## 실행
 Node.js 22.13 이상이 필요합니다(내장 `node:sqlite` 사용).
@@ -69,6 +75,7 @@ npm install
 npm test            # 합성 fixture로 시험
 npm run build
 INGESTUDY_VAULT=/path/to/vault npm run scan   # 볼트에서 막힘 뽑기 (건수만 출력)
+INGESTUDY_VAULT=/path/to/vault npm run classify  # 로컬 CLI로 미분류 막힘 분류
 npm start           # http://127.0.0.1:4317
 ```
 
@@ -80,6 +87,7 @@ npm test
 npm run build
 $env:INGESTUDY_VAULT = "C:\path\to\vault"   # 이 PowerShell 창에서만 유효
 npm run scan
+npm run classify      # 로컬 CLI로 미분류 막힘 분류
 npm start           # http://127.0.0.1:4317
 ```
 
@@ -88,6 +96,8 @@ npm start           # http://127.0.0.1:4317
 | `INGESTUDY_VAULT` | 볼트 루트 경로 | 없음 (scan 필수) |
 | `INGESTUDY_DATA_DIR` | 앱 데이터(SQLite) 폴더 | `./data` |
 | `INGESTUDY_PORT` | 서버 포트 | `4317` |
+| `INGESTUDY_AI_TOOL` | 학습 작업자 실행 도구 (`claude` 또는 `codex`) | `claude` |
+| `INGESTUDY_AI_DAILY_LIMIT` | 하루 CLI 호출 상한 (1 이상) | `20` |
 
 ## 라이선스
 MIT
