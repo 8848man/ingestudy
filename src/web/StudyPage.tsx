@@ -1,0 +1,323 @@
+import { useEffect, useState } from "react";
+
+import {
+  type AnswerState, type Card, type Evaluation, type StudyPhase,
+  FEEDBACK_CHOICES, STEP_COUNT, STEP_INFO, UNHELPFUL_REASONS,
+  evaluationSummary, followUpMessage, nextCardIndex, obsidianLink, studyPhase, verdictClass,
+} from "./studyFlow.js";
+import { useHealth } from "./useHealth.js";
+
+type Tab = "today" | "settings";
+
+/** 폰 학습 화면 `/study` — 흐름은 docs/ux-flow.md 1장 */
+export function StudyPage() {
+  const [tab, setTab] = useState<Tab>("today");
+  const { connection } = useHealth();
+  const statusLabel = connection === "online" ? "PC 연결됨" : connection === "offline" ? "PC 연결 끊김" : "연결 확인 중";
+  return <div className="study-layout">
+    <div className="device">
+      <header className="topbar">
+        <a className="app-title" href="/study">↗ Ingestudy</a>
+        <div className="pc-status" role="status"><span className={`dot ${connection === "offline" ? "off" : connection === "checking" ? "wait" : ""}`} />{statusLabel}</div>
+      </header>
+      <main className="study-main">
+        {tab === "today" ? <TodayTab /> : <SettingsTab />}
+      </main>
+      <nav className="tabbar" aria-label="하단 메뉴">
+        <button type="button" className={tab === "today" ? "active" : ""} aria-current={tab === "today" ? "page" : undefined} onClick={() => setTab("today")}><span className="icon">⌂</span>오늘</button>
+        <button type="button" disabled title="1단계 예정"><span className="icon">↻</span>복습<small>준비 중</small></button>
+        <button type="button" disabled title="1단계 예정"><span className="icon">◷</span>기록<small>준비 중</small></button>
+        <button type="button" className={tab === "settings" ? "active" : ""} aria-current={tab === "settings" ? "page" : undefined} onClick={() => setTab("settings")}><span className="icon">⚙</span>설정</button>
+      </nav>
+    </div>
+  </div>;
+}
+
+function Steps({ phase }: { phase: StudyPhase }) {
+  const info = STEP_INFO[phase];
+  if (!info) return null;
+  return <>
+    <p className="eyebrow">오늘 · {info.step}/{STEP_COUNT} {info.name}</p>
+    <div className="steps" role="progressbar" aria-label="오늘 카드 진행" aria-valuemin={1} aria-valuemax={STEP_COUNT} aria-valuenow={info.step}>
+      {Array.from({ length: STEP_COUNT }, (_, i) => <span key={i} className={i < info.step ? "on" : ""} />)}
+    </div>
+  </>;
+}
+
+function TodayTab() {
+  const [cards, setCards] = useState<Card[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const [selected, setSelected] = useState(0);
+  const [questionOpen, setQuestionOpen] = useState(false);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [showQueue, setShowQueue] = useState(false);
+  const [answer, setAnswer] = useState("");
+  const [submitted, setSubmitted] = useState<AnswerState | null>(null);
+  const [note, setNote] = useState("");
+  const [pendingFeedback, setPendingFeedback] = useState<string | null>(null);
+  const [feedbackReason, setFeedbackReason] = useState("");
+  const [appealOpen, setAppealOpen] = useState(false);
+  const [appealReason, setAppealReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const card = cards[selected];
+  const phase = studyPhase({ loaded, cardCount: cards.length, questionOpen, submitted: submitted !== null, feedbackOpen, feedbackSent: submitted?.feedback ?? null });
+
+  useEffect(() => {
+    fetch("/api/cards").then((r) => r.json()).then((data: { cards: Card[] }) => { setCards(data.cards); setLoaded(true); })
+      .catch(() => { setError("카드를 불러오지 못했습니다. PC 서버가 켜져 있는지 확인하세요."); setLoaded(true); });
+  }, []);
+  useEffect(() => {
+    if (!submitted || (submitted.evaluationStatus !== "pending" && submitted.followUp?.status !== "pending" && submitted.appeal?.status !== "pending")) return;
+    const timer = setInterval(() => {
+      fetch(`/api/answers/${submitted.id}`).then((r) => r.json()).then((data: { answer: AnswerState }) => setSubmitted(data.answer))
+        .catch(() => setError("평가 상태를 불러오지 못했습니다."));
+    }, 2000);
+    return () => clearInterval(timer);
+  }, [submitted]);
+
+  function resetCardState() {
+    setQuestionOpen(false); setFeedbackOpen(false); setShowQueue(false); setAnswer(""); setSubmitted(null); setNote("");
+    setPendingFeedback(null); setFeedbackReason(""); setAppealOpen(false); setAppealReason(""); setError("");
+  }
+  function selectCard(index: number) { setSelected(index); resetCardState(); window.scrollTo(0, 0); }
+
+  async function refreshCards(pick: (list: Card[]) => number) {
+    try {
+      const data = await (await fetch("/api/cards")).json() as { cards: Card[] };
+      setCards(data.cards);
+      setSelected(Math.max(0, Math.min(pick(data.cards), data.cards.length - 1)));
+      resetCardState();
+      window.scrollTo(0, 0);
+    } catch { setError("카드를 불러오지 못했습니다."); }
+  }
+
+  async function submitAnswer() {
+    if (!card || !answer.trim() || busy) return;
+    setBusy(true);
+    try {
+      const res = await fetch("/api/answers", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cardId: card.id, answer }) });
+      if (!res.ok) { setError("답안 저장에 실패했습니다. 쓴 답은 그대로 남아 있어요."); return; }
+      const data = await res.json() as { id: number };
+      setSubmitted({ id: data.id, evaluationStatus: "pending", evaluation: null, feedback: null });
+      setError("");
+      window.scrollTo(0, 0);
+    } catch { setError("PC 서버에 연결하지 못했습니다. 쓴 답은 그대로 남아 있어요."); }
+    finally { setBusy(false); }
+  }
+  async function sendFeedback() {
+    if (!submitted || !pendingFeedback || busy) return;
+    if (pendingFeedback === "도움 안 됨" && !feedbackReason) return;
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/answers/${submitted.id}/feedback`, { method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ feedback: pendingFeedback, note, ...(pendingFeedback === "도움 안 됨" ? { reason: feedbackReason } : {}) }) });
+      if (!res.ok) { setError("피드백 저장에 실패했습니다."); return; }
+      if (pendingFeedback === "딱 좋음") { await refreshCards(() => 0); return; }
+      const data = await (await fetch(`/api/answers/${submitted.id}`)).json() as { answer: AnswerState };
+      setSubmitted(data.answer);
+      window.scrollTo(0, 0);
+    } catch { setError("PC 서버에 연결하지 못했습니다."); }
+    finally { setBusy(false); }
+  }
+  async function sendAppeal() {
+    if (!submitted || !appealReason.trim() || busy) return;
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/answers/${submitted.id}/appeal`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ reason: appealReason }) });
+      if (!res.ok) { setError("이의 제기 저장에 실패했습니다."); return; }
+      setSubmitted({ ...submitted, appeal: { reason: appealReason.trim(), status: "pending", evaluation: null } });
+    } catch { setError("PC 서버에 연결하지 못했습니다."); }
+    finally { setBusy(false); }
+  }
+
+  const errorBox = error ? <div className="panel alert" role="alert" style={{ marginBottom: 14 }}>{error}</div> : null;
+
+  if (phase === "loading") return <div className="row" style={{ justifyContent: "flex-start" }}><span className="spinner" aria-hidden="true" /><span className="subtle">카드를 불러오는 중…</span></div>;
+
+  if (phase === "empty") return <>
+    {errorBox}
+    <p className="eyebrow">오늘</p>
+    <h2>오늘 보낼 카드가 없어요.</h2>
+    <p className="lead">새 막힘이 기록되고 PC 학습 작업자가 카드를 만들면 여기에 나타나요.</p>
+    <div className="panel soft">
+      <div className="label">PC에서 할 일</div>
+      <ol className="subtle" style={{ margin: 0, paddingLeft: 18 }}>
+        <li><code>npm run scan</code> — 볼트에서 막힘 뽑기</li>
+        <li><code>npm run classify</code> — 막힘 분류</li>
+        <li><code>npm run generate</code> — 학습 카드 만들기</li>
+      </ol>
+    </div>
+    <div className="actions"><a className="btn full" href="/ingest">PC 관제 화면 열기</a></div>
+  </>;
+
+  if (phase === "regen" && submitted) {
+    const status = submitted.followUp?.status;
+    const message = followUpMessage(status, submitted.followUp?.reason);
+    const currentId = card?.id ?? null;
+    return <>
+      {errorBox}
+      <p className="eyebrow">다음 세트 준비 · 피드백 “{submitted.feedback}”</p>
+      {!status || status === "pending" ? <>
+        <div className="panel soft"><div className="row" style={{ justifyContent: "flex-start" }}><span className="spinner" aria-hidden="true" />
+          <div><div className="value">{message.title}</div><div className="subtle">{message.detail}</div></div></div></div>
+        <p className="subtle">복습할 문항이 생기면(1단계) 기다리는 동안 예전에 배운 것을 복습하게 돼요. 지금은 준비가 끝나면 바로 알려 드려요.</p>
+      </> : <>
+        <h2>{message.title}</h2>
+        <p className="lead">{message.detail}</p>
+        {status === "ready"
+          ? <div className="actions"><button type="button" className="btn primary full" onClick={() => void refreshCards((list) => Math.max(0, list.findIndex((item) => item.id === submitted.followUp?.card_id)))}>새 카드로 이어 가기 →</button></div>
+          : <div className="actions"><button type="button" className="btn primary full" onClick={() => void refreshCards((list) => nextCardIndex(list, currentId))}>대기열의 다음 카드로 →</button></div>}
+      </>}
+    </>;
+  }
+
+  if (!card) return errorBox;
+
+  if (phase === "card") return <>
+    {errorBox}
+    <Steps phase={phase} />
+    <h2>{card.title}</h2>
+    <div className="pills"><span className="pill">약 5분</span><span className="pill gray">대기열 {selected + 1} / {cards.length}</span></div>
+    <div className="panel soft">
+      <div className="label">학습 이유 · 근거 기록</div>
+      <p className="copy">{card.reason}</p>
+      <p className="src" style={{ margin: "8px 0 0" }}><a href={obsidianLink(card.sourcePath)}>{card.sourcePath}</a></p>
+    </div>
+    <div className="panel">
+      <div className="label">핵심 설명</div>
+      <p className="copy">{card.explanation}</p>
+      {card.example && <div className="example">{card.example}</div>}
+    </div>
+    <div className="actions"><button type="button" className="btn primary full" onClick={() => { setQuestionOpen(true); window.scrollTo(0, 0); }}>적용 문제 풀기 →</button></div>
+    {cards.length > 1 && <div style={{ marginTop: 14 }}>
+      <button type="button" className="btn ghost small" aria-expanded={showQueue} onClick={() => setShowQueue(!showQueue)}>{showQueue ? "대기열 접기" : `다른 카드 보기 (${cards.length}장)`}</button>
+      {showQueue && <ul className="queue-list">{cards.map((item, index) => <li key={item.id}>
+        <button type="button" aria-current={index === selected} onClick={() => selectCard(index)}>{index + 1}. {item.title}</button></li>)}</ul>}
+    </div>}
+  </>;
+
+  if (phase === "question") return <>
+    {errorBox}
+    <Steps phase={phase} />
+    <h2>내 프로젝트 상황에 적용해 보세요.</h2>
+    <p className="lead" style={{ color: "var(--ink)", fontSize: 15 }}>{card.question}</p>
+    <div className="field">
+      <label htmlFor="answer">내 답 (짧게)</label>
+      <textarea id="answer" value={answer} onChange={(e) => setAnswer(e.target.value)} rows={7} maxLength={4000} placeholder="정답을 고르는 게 아니라 직접 써 봅니다" />
+      <span className="hint">{answer.length} / 4000</span>
+    </div>
+    <div className="actions">
+      <button type="button" className="btn" onClick={() => setQuestionOpen(false)}>← 카드 다시 보기</button>
+      <button type="button" className="btn primary" onClick={() => void submitAnswer()} disabled={!answer.trim() || busy}>답 내기</button>
+    </div>
+    <p className="subtle">답을 내면 평가 기준표와 모범 답안으로 바로 스스로 확인하고, AI 평가는 뒤이어 도착해요.</p>
+  </>;
+
+  if (phase === "check" && submitted) return <>
+    {errorBox}
+    <Steps phase={phase} />
+    <h2>기준표로 먼저 확인해 보세요.</h2>
+    <div className="panel"><div className="label">내 답</div><p className="copy">{answer}</p></div>
+    <div className="panel soft"><div className="label">평가 기준표 · 꼭 들어가야 할 요소</div>
+      <ul className="rubric">{card.rubric.map((item) => <li key={item}>{item}</li>)}</ul></div>
+    <div className="panel"><div className="label">모범 답안</div><p className="copy">{card.modelAnswer}</p></div>
+    <div className={`panel ${submitted.evaluationStatus === "done" ? "" : "warm"}`} aria-live="polite">
+      <div className="label">AI 평가 (비동기)</div>
+      {submitted.evaluationStatus === "pending" ? <div className="row" style={{ justifyContent: "flex-start" }}><span className="spinner" aria-hidden="true" /><span className="subtle">AI 평가 중 · 기다리지 않고 진행해도 돼요</span></div>
+        : submitted.evaluationStatus === "failed" ? <p className="subtle" style={{ margin: 0 }}>평가에 실패했어요. 위의 기준표와 모범 답안으로 확인하세요.</p>
+        : <EvaluationList evaluation={submitted.evaluation} />}
+      {submitted.evaluationStatus === "done" && <Appeal submitted={submitted} open={appealOpen} setOpen={setAppealOpen} reason={appealReason} setReason={setAppealReason} onSend={() => void sendAppeal()} busy={busy} />}
+    </div>
+    <div className="actions"><button type="button" className="btn primary full" onClick={() => { setFeedbackOpen(true); window.scrollTo(0, 0); }}>피드백 남기기 →</button></div>
+  </>;
+
+  if (phase === "feedback" && submitted) {
+    const summary = evaluationSummary(submitted.evaluation);
+    return <>
+      {errorBox}
+      <Steps phase={phase} />
+      <h2>오늘 카드는 어땠나요?</h2>
+      <p className="lead">이 선택이 다음 카드를 바꿉니다. “딱 좋음”이 아니면 다음 카드 세트를 다시 만들어요.</p>
+      <div className="panel"><div className="label">오늘의 카드</div><div className="value">{card.title}</div>
+        <p className="subtle" style={{ margin: "4px 0 0" }}>AI 평가 {submitted.evaluationStatus === "pending" ? "진행 중" : submitted.evaluationStatus === "failed" ? "실패" : summary ?? "완료"}</p></div>
+      <div className="field">
+        <label htmlFor="note">선택 메모</label>
+        <input id="note" value={note} maxLength={1000} placeholder="예: 예시가 내 상황과 달랐다" onChange={(e) => setNote(e.target.value)} />
+      </div>
+      <div className="feedback-grid" role="group" aria-label="난이도 피드백">
+        {FEEDBACK_CHOICES.map((value) => <button key={value} type="button" className={`btn ${pendingFeedback === value ? "primary" : ""}`} aria-pressed={pendingFeedback === value}
+          onClick={() => { setPendingFeedback(value); if (value !== "도움 안 됨") setFeedbackReason(""); }}>{value}</button>)}
+      </div>
+      {pendingFeedback === "도움 안 됨" && <div className="panel warm" style={{ marginTop: 12 }}>
+        <div className="label">무엇이 안 맞았나요? (하나 고르기)</div>
+        <div className="choice-row">{UNHELPFUL_REASONS.map((value) => <button key={value} type="button" className={`btn small ${feedbackReason === value ? "selected" : ""}`} aria-pressed={feedbackReason === value} onClick={() => setFeedbackReason(value)}>{value}</button>)}</div>
+      </div>}
+      <div className="actions">
+        <button type="button" className="btn" onClick={() => setFeedbackOpen(false)}>← 평가 다시 보기</button>
+        <button type="button" className="btn primary" disabled={!pendingFeedback || (pendingFeedback === "도움 안 됨" && !feedbackReason) || busy} onClick={() => void sendFeedback()}>
+          {pendingFeedback === "딱 좋음" ? "보내고 다음 카드로" : "피드백 보내기"}</button>
+      </div>
+    </>;
+  }
+  return errorBox;
+}
+
+function EvaluationList({ evaluation }: { evaluation: Evaluation | null }) {
+  if (!evaluation) return <p className="subtle" style={{ margin: 0 }}>평가 결과가 비어 있어요.</p>;
+  return <ul className="rubric">{evaluation.criteria.map((item) => <li key={item.criterion}>
+    <div>{item.criterion}<small>{item.evidence}</small></div>
+    <span className={`verdict ${verdictClass(item.status)}`}>{item.status}</span>
+  </li>)}</ul>;
+}
+
+function Appeal(props: { submitted: AnswerState; open: boolean; setOpen: (v: boolean) => void; reason: string; setReason: (v: string) => void; onSend: () => void; busy: boolean }) {
+  const { submitted, open, setOpen, reason, setReason, onSend, busy } = props;
+  const appeal = submitted.appeal;
+  if (appeal) {
+    const label = appeal.status === "pending" ? "재평가 중…" : appeal.status === "deferred" ? "호출 한도로 재평가를 미뤘어요." : appeal.status === "failed" ? "재평가에 실패했어요." : "재평가 결과";
+    return <div style={{ marginTop: 14 }}>
+      <div className="label">평가 이의</div>
+      <p className="quote" style={{ marginTop: 0 }}>{appeal.reason}</p>
+      <div className="row" style={{ justifyContent: "flex-start" }}>{appeal.status === "pending" && <span className="spinner" aria-hidden="true" />}<span className="subtle">{label}</span></div>
+      {appeal.evaluation && <div style={{ marginTop: 8 }}><EvaluationList evaluation={appeal.evaluation} /></div>}
+    </div>;
+  }
+  if (!open) return <div className="actions" style={{ marginTop: 12 }}><button type="button" className="btn small" style={{ flex: "0 0 auto" }} onClick={() => setOpen(true)}>평가에 이의 달기</button></div>;
+  return <div className="field" style={{ marginBottom: 0 }}>
+    <label htmlFor="appeal">이의 이유</label>
+    <textarea id="appeal" value={reason} maxLength={1000} rows={3} style={{ minHeight: 80 }} placeholder="예: 두 번째 기준은 답의 마지막 문장에 들어 있어요" onChange={(e) => setReason(e.target.value)} />
+    <div className="choice-row">
+      <button type="button" className="btn small" onClick={() => setOpen(false)}>취소</button>
+      <button type="button" className="btn small primary" disabled={!reason.trim() || busy} onClick={onSend}>이의 보내기</button>
+    </div>
+    <span className="hint">이의는 평가 기준이 관대했는지 점검하는 데도 써요.</span>
+  </div>;
+}
+
+interface PublicSettings { vaultPath: string | null; aiTool: string; aiDailyLimit: number; prefetchCards: number }
+
+function SettingsTab() {
+  const [settings, setSettings] = useState<PublicSettings | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    fetch("/api/settings").then((r) => r.json()).then((body: { settings: PublicSettings }) => setSettings(body.settings))
+      .catch(() => setError("설정을 불러오지 못했습니다."));
+  }, []);
+  return <>
+    <p className="eyebrow">설정</p>
+    <h2>지금 적용된 설정</h2>
+    <p className="lead">폰에서는 설정을 읽기만 해요. 바꾸려면 PC의 <code>/ingest</code> → 설정 · 자료 연결에서 바꿔 주세요.</p>
+    {error && <div className="panel alert" role="alert">{error}</div>}
+    {settings && <div className="panel info-list">
+      <div className="info-row"><span>볼트 연결</span><strong>{settings.vaultPath ? "연결됨" : "미설정"}</strong></div>
+      <div className="info-row"><span>AI 실행 도구</span><strong>{settings.aiTool}</strong></div>
+      <div className="info-row"><span>하루 호출 상한</span><strong>{settings.aiDailyLimit}회</strong></div>
+      <div className="info-row"><span>미리 만들 카드 수</span><strong>{settings.prefetchCards}장</strong></div>
+    </div>}
+    <div className="panel soft" style={{ marginTop: 12 }}>
+      <div className="label">준비 중 (1단계)</div>
+      <p className="subtle" style={{ margin: 0 }}>하루 학습량·알림 시간, PC 페어링, 오프라인 저장 카드는 1단계에서 붙어요.</p>
+    </div>
+  </>;
+}
