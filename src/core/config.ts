@@ -42,7 +42,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     aiTool: env.INGESTUDY_AI_TOOL ?? "claude",
     aiBinPath: env.INGESTUDY_AI_BIN ? path.resolve(env.INGESTUDY_AI_BIN) : null,
     aiDailyLimit: Number(env.INGESTUDY_AI_DAILY_LIMIT ?? 20),
-    prefetchCards: Number(env.INGESTUDY_PREFETCH_CARDS ?? 3),
+    prefetchCards: Number(env.INGESTUDY_PREFETCH_CARDS ?? 6),
   };
   const settings = validateSettings({ ...defaults, ...saved });
   const port = Number(env.INGESTUDY_PORT ?? 4317);
