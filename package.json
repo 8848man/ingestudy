@@ -13,7 +13,8 @@
     "build": "tsc -p tsconfig.server.json && vite build",
     "test": "vitest run",
     "start": "node dist/server/server/index.js",
-    "scan": "node dist/server/cli/scan.js"
+    "scan": "node dist/server/cli/scan.js",
+    "classify": "node dist/server/cli/classify.js"
   },
   "devDependencies": {
     "@types/node": "^22.20.7",

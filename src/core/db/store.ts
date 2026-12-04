@@ -1,5 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import type { IncidentDraft } from "../incident/types.js";
+import type { AiJobKind, AiJobTrigger, AiRunResult } from "../ai/runner.js";
+import type { IncidentCategory } from "../incident/types.js";
 
 /**
  * 로컬 SQLite 저장소 (명세 11장의 일부: Source·Incident).
@@ -38,6 +40,20 @@ export interface IncidentRow {
   superseded_at: string | null;
 }
 
+export interface GenerationJobRow {
+  id: number;
+  kind: AiJobKind;
+  trigger: AiJobTrigger;
+  tool: string;
+  day: string;
+  status: "running" | "succeeded" | "failed";
+  duration_ms: number | null;
+  error_code: string | null;
+  error_message: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS source (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -70,6 +86,20 @@ CREATE TABLE IF NOT EXISTS incident (
   superseded_at TEXT
 );
 CREATE INDEX IF NOT EXISTS incident_source ON incident(source_id);
+CREATE TABLE IF NOT EXISTS generation_job (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind TEXT NOT NULL,
+  trigger TEXT NOT NULL,
+  tool TEXT NOT NULL,
+  day TEXT NOT NULL,
+  status TEXT NOT NULL,
+  duration_ms INTEGER,
+  error_code TEXT,
+  error_message TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS generation_job_day ON generation_job(day);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `;
 
@@ -188,5 +218,41 @@ export class Store {
 
   allIncidents(): IncidentRow[] {
     return this.db.prepare("SELECT * FROM incident ORDER BY id").all() as unknown as IncidentRow[];
+  }
+
+  /** 호출 전 자리를 예약한다. 실패한 호출도 하루 상한에 포함한다. */
+  reserveJob(kind: AiJobKind, trigger: AiJobTrigger, tool: string, day: string, limit: number, now: string): number | null {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const count = this.db.prepare("SELECT count(*) AS count FROM generation_job WHERE day = ?").get(day) as { count: number };
+      if (count.count >= limit) {
+        this.db.exec("COMMIT");
+        return null;
+      }
+      const result = this.db.prepare("INSERT INTO generation_job (kind, trigger, tool, day, status, created_at, updated_at) VALUES (?, ?, ?, ?, 'running', ?, ?)").run(kind, trigger, tool, day, now, now);
+      this.db.exec("COMMIT");
+      return Number(result.lastInsertRowid);
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  finishJob(id: number, result: AiRunResult, now: string): void {
+    this.db.prepare("UPDATE generation_job SET status = ?, duration_ms = ?, error_code = ?, error_message = ?, updated_at = ? WHERE id = ?")
+      .run(result.ok ? "succeeded" : "failed", result.durationMs, result.error?.code ?? null, result.error?.message ?? null, now, id);
+  }
+
+  allJobs(): GenerationJobRow[] {
+    return this.db.prepare("SELECT * FROM generation_job ORDER BY id").all() as unknown as GenerationJobRow[];
+  }
+
+  unclassifiedIncidents(): IncidentRow[] {
+    return this.db.prepare("SELECT * FROM incident WHERE superseded_at IS NULL AND category IS NULL ORDER BY occurred_on, id").all() as unknown as IncidentRow[];
+  }
+
+  setIncidentCategory(id: string, category: IncidentCategory, confidence: number, now: string): void {
+    this.db.prepare("UPDATE incident SET category = ?, confidence = ?, updated_at = ?, version = version + 1 WHERE id = ? AND superseded_at IS NULL AND category IS NULL")
+      .run(category, confidence, now, id);
   }
 }
