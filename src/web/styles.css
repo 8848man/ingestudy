@@ -165,6 +165,15 @@ textarea { min-height: 130px; resize: vertical; line-height: 1.55; }
 .scope-list li { display: flex; justify-content: space-between; gap: 16px; padding: 9px 0; border-bottom: 1px solid #eef2ee; font-size: 13px; }
 .scope-list li:last-child { border-bottom: 0; }
 .scope-list li > span:first-child { color: var(--muted); font-weight: 700; min-width: 96px; }
+.pair-box { display: grid; grid-template-columns: 200px 1fr; gap: 20px; align-items: start; margin-top: 10px; }
+.qr { width: 200px; height: 200px; border: 1px solid var(--line); border-radius: 12px; }
+.pair-code { font-size: 34px; font-weight: 800; letter-spacing: .12em; margin: 10px 0 4px; font-variant-numeric: tabular-nums; }
+.device-list { list-style: none; margin: 10px 0 0; padding: 0; }
+.device-list li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid #eef2ee; }
+.device-list li:last-child { border-bottom: 0; }
+.device-list small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
+.device-list .choice-row { margin-top: 0; }
+@media (max-width: 560px) { .pair-box { grid-template-columns: 1fr; } }
 .sticky-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 16px; }
 @media (max-width: 1080px) { .dashboard { grid-template-columns: 1fr; } .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 760px) {

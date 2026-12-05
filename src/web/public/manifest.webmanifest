@@ -1,0 +1,14 @@
+{
+  "name": "Ingestudy",
+  "short_name": "Ingestudy",
+  "description": "작업 기록에서 막힌 것을 학습 카드로 바꾸는 개인 학습 비서",
+  "lang": "ko",
+  "start_url": "/study",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f6f7f3",
+  "theme_color": "#f6f7f3",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

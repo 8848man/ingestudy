@@ -8,6 +8,8 @@ import { probeCli } from "../core/ai/runner.js";
 import type { Settings } from "../core/config.js";
 import { checkVault, commonVaultPaths, obsidianVaultPaths } from "../core/vault/discovery.js";
 import type { Preparation } from "../core/prepare.js";
+import type { Devices } from "../core/devices.js";
+import type { NetworkAccess } from "./network.js";
 
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -15,6 +17,8 @@ const MIME: Record<string, string> = {
   ".css": "text/css; charset=utf-8",
   ".svg": "image/svg+xml",
   ".json": "application/json; charset=utf-8",
+  ".webmanifest": "application/manifest+json; charset=utf-8",
+  ".png": "image/png",
 };
 
 export interface ServerDeps {
@@ -27,15 +31,28 @@ export interface ServerDeps {
   updateSettings?: (input: unknown) => Settings;
   getWorker?: () => LearningWorker;
   preparation?: Preparation;
+  /** 폰 페어링·기기 관리(명세 14장). 없으면 PC 밖 요청은 API를 쓸 수 없다. */
+  devices?: Devices;
+  /** 같은 네트워크 열기 켜기/끄기 */
+  network?: NetworkAccess;
+}
+
+/** 이 PC에서 온 요청인지: 루프백 주소로 들어왔고 Host도 루프백이어야 한다. */
+function isLocalRequest(req: http.IncomingMessage): boolean {
+  const address = req.socket.remoteAddress;
+  const host = req.headers.host ?? "";
+  return (address === "127.0.0.1" || address === "::1" || address === "::ffff:127.0.0.1")
+    && /^(127\.0\.0\.1|localhost)(:\d+)?$/.test(host);
 }
 
 function localSettingsRequest(req: http.IncomingMessage): boolean {
-  const address = req.socket.remoteAddress;
-  const host = req.headers.host ?? "";
   const origin = req.headers.origin;
-  return (address === "127.0.0.1" || address === "::1" || address === "::ffff:127.0.0.1")
-    && /^(127\.0\.0\.1|localhost)(:\d+)?$/.test(host)
-    && (!origin || origin === `http://${host}`);
+  return isLocalRequest(req) && (!origin || origin === `http://${req.headers.host ?? ""}`);
+}
+
+function bearerToken(req: http.IncomingMessage): string | null {
+  const match = /^Bearer ([A-Za-z0-9_-]{20,100})$/.exec(req.headers.authorization ?? "");
+  return match ? match[1]! : null;
 }
 
 async function readJson(req: http.IncomingMessage): Promise<Record<string, unknown>> {
@@ -57,6 +74,55 @@ function sendJson(res: http.ServerResponse, status: number, body: unknown): void
 export function createServer(deps: ServerDeps): http.Server {
   return http.createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
+    const local = isLocalRequest(req);
+
+    // 폰 연결 요청과 내 기기 상태는 페어링 전에도 받는다.
+    if (url.pathname === "/api/pair" && req.method === "POST") {
+      if (!deps.devices) return sendJson(res, 404, { error: "not_found" });
+      try {
+        const body = await readJson(req);
+        const result = deps.devices.pair(body.code, body.name);
+        return result.ok ? sendJson(res, 201, { token: result.token, device: result.device })
+          : sendJson(res, result.error === "too_many_pending" ? 429 : 400, { error: result.error });
+      } catch { return sendJson(res, 400, { error: "invalid_json" }); }
+    }
+    if (url.pathname === "/api/devices/me" && req.method === "GET") {
+      if (local) return sendJson(res, 200, { local: true, status: "approved" });
+      const device = deps.devices?.authenticate(bearerToken(req)) ?? null;
+      return sendJson(res, 200, device ? { local: false, status: device.status, name: device.name } : { local: false, status: "unpaired" });
+    }
+    // PC 밖에서 온 API 요청은 승인된 기기 토큰이 있어야 한다. 화면 파일(정적 자원)은 데이터가 없어 그대로 준다.
+    if (!local && url.pathname.startsWith("/api/")) {
+      const device = deps.devices?.authenticate(bearerToken(req)) ?? null;
+      if (!device || device.status !== "approved") return sendJson(res, 401, { error: device ? device.status : "unpaired" });
+    }
+
+    if (url.pathname.startsWith("/api/devices") && deps.devices) {
+      if (!localSettingsRequest(req)) return sendJson(res, 403, { error: "local_only" });
+      const devices = deps.devices;
+      if (url.pathname === "/api/devices" && req.method === "GET") {
+        return sendJson(res, 200, { network: deps.network?.status() ?? null, code: devices.currentCode(), devices: devices.list() });
+      }
+      if (url.pathname === "/api/devices/code" && req.method === "POST") return sendJson(res, 201, { code: devices.issueCode() });
+      if (url.pathname === "/api/devices/code" && req.method === "DELETE") { devices.clearCode(); return sendJson(res, 200, { ok: true }); }
+      if (url.pathname === "/api/devices/network" && req.method === "POST") {
+        if (!deps.network) return sendJson(res, 404, { error: "not_found" });
+        try {
+          const body = await readJson(req);
+          if (typeof body.enabled !== "boolean") return sendJson(res, 400, { error: "invalid_network" });
+          deps.network.setEnabled(body.enabled);
+          return sendJson(res, 202, { network: deps.network.status() });
+        } catch { return sendJson(res, 400, { error: "invalid_json" }); }
+      }
+      const action = /^\/api\/devices\/(\d+)\/(approve|revoke)$/.exec(url.pathname);
+      if (action && req.method === "POST") {
+        const id = Number(action[1]);
+        const ok = action[2] === "approve" ? devices.approve(id) : devices.revoke(id);
+        return ok ? sendJson(res, 200, { device: devices.get(id) }) : sendJson(res, 409, { error: "invalid_state" });
+      }
+      return sendJson(res, 404, { error: "not_found" });
+    }
+
     if (url.pathname === "/api/settings" && req.method === "PUT") {
       if (!localSettingsRequest(req)) return sendJson(res, 403, { error: "local_only" });
       if (!deps.updateSettings) return sendJson(res, 404, { error: "not_found" });
@@ -143,7 +209,12 @@ export function createServer(deps: ServerDeps): http.Server {
     if (url.pathname === "/api/health") {
       return sendJson(res, 200, { ok: true, vaultConfigured: deps.getSettings ? deps.getSettings().vaultPath !== null : deps.vaultConfigured });
     }
-    if (url.pathname === "/api/settings" && deps.getSettings) return sendJson(res, 200, { settings: deps.getSettings() });
+    if (url.pathname === "/api/settings" && deps.getSettings) {
+      const settings = deps.getSettings();
+      // 폰에는 PC의 로컬 경로를 보내지 않는다(명세 13장 최소 내용).
+      return sendJson(res, 200, { settings: local ? settings : { vaultConnected: settings.vaultPath !== null, aiTool: settings.aiTool,
+        aiDailyLimit: settings.aiDailyLimit, prefetchCards: settings.prefetchCards } });
+    }
     if (url.pathname === "/api/vault/candidates") {
       if (!localSettingsRequest(req)) return sendJson(res, 403, { error: "local_only" });
       const paths = await commonVaultPaths();
