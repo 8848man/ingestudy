@@ -9,6 +9,7 @@ import { LearningWorker } from "../core/ai/worker.js";
 import { Preparation } from "../core/prepare.js";
 import { Devices } from "../core/devices.js";
 import { ServerListener } from "./network.js";
+import { TailscaleServe } from "./tailscale.js";
 
 const config = loadConfig();
 mkdirSync(config.dataDir, { recursive: true });
@@ -27,7 +28,7 @@ const server = createServer({ store, getWorker: () => worker, getSettings: () =>
     settings = next;
     worker = new LearningWorker(store, new CliRunner(next.aiTool, makeCliExecutor(next.aiBinPath)), next.aiDailyLimit);
     return next;
-  }, preparation, webDir, vaultConfigured: config.vaultPath !== null, devices,
+  }, preparation, webDir, vaultConfigured: config.vaultPath !== null, devices, tailscale: new TailscaleServe(config.port),
   network: { status: () => network.status(), setEnabled: (enabled) => network.setEnabled(enabled) } });
 // 기본은 이 PC에서만 접속. 같은 네트워크 열기는 PC 화면(기기)에서 켠다(명세 14장).
 const network = new ServerListener(server, config.port, store.getMeta("lan_access") === "on",
