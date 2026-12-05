@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
-import type { Store, IncidentRow } from "../db/store.js";
+import type { Store } from "../db/store.js";
 import type { LearningWorker } from "./worker.js";
+import { INCIDENT_BATCH_SIZE, INCIDENT_QUOTE_LENGTH, parseBatch } from "./batch.js";
 
 export interface CardDraft {
   title: string;
@@ -62,21 +63,36 @@ export async function generateCards(store: Store, worker: LearningWorker, maxCar
   let failed = 0;
   let deferred = 0;
   const available = Math.max(0, maxCards - store.activeCards().length);
-  for (let i = 0; i < Math.min(candidates.length, available); i++) {
+  const selected = candidates.slice(0, available);
+  for (let i = 0; i < selected.length; i += INCIDENT_BATCH_SIZE) {
     if (shouldStop()) break;
-    const incident: IncidentRow = candidates[i]!;
-    const prompt = `다음 막힘에서 학습 카드 1장을 만드세요. 확인되지 않은 사실은 단정하지 말고, 제공된 근거 밖의 구체적 프로젝트 정보는 만들지 마세요. JSON 객체만 출력하세요. 키: title, reason, explanation, example, question, rubric(문자열 2~4개), modelAnswer. question은 새로운 상황에 적용하는 서술형 문제로, modelAnswer는 rubric의 모든 요소를 충족하게 하세요.\n분류: ${incident.category}\n막힘: ${incident.quote.slice(0, 2000)}`;
-    const result = await worker.run({ kind: "generate_set", trigger: "batch", prompt });
-    if (result.error?.code === "limit") { deferred = candidates.length - i; break; }
-    if (!result.ok || !result.output) { failed++; onProgress(); continue; }
-    try {
-      const card = parseCard(result.output);
-      store.saveCard({ id: cardId(incident.id), incident_id: incident.id, title: card.title, reason: card.reason,
-        explanation: card.explanation, example: card.example, question: card.question,
-        rubric_json: JSON.stringify(card.rubric), model_answer: card.modelAnswer, source_path: incident.source_path }, new Date().toISOString());
-      generated++;
-    } catch { failed++; }
-    onProgress();
+    const batch = selected.slice(i, i + INCIDENT_BATCH_SIZE);
+    const prompt = `각 막힘에서 학습 카드 1장을 만드세요. 확인되지 않은 사실은 단정하지 말고, 제공된 근거 밖의 구체적 프로젝트 정보는 만들지 마세요. 입력 id를 그대로 사용해 JSON 배열만 출력하세요. 각 항목의 키: id, title, reason, explanation, example, question, rubric(문자열 2~4개), modelAnswer. 모든 입력에 한 항목씩 답하세요. question은 새로운 상황에 적용하는 서술형 문제로, modelAnswer는 rubric의 모든 요소를 충족하게 하세요.\n막힘: ${JSON.stringify(batch.map((incident) => ({ id: incident.id, category: incident.category, quote: incident.quote.slice(0, INCIDENT_QUOTE_LENGTH) })))}`;
+    let parsed: Map<string, CardDraft> | undefined;
+    const result = await worker.run({ kind: "generate_set", trigger: "batch", prompt }, (output) => {
+      const allowed = new Set(batch.map((incident) => incident.id));
+      const cards = new Map<string, CardDraft>();
+      for (const item of parseBatch(output)) {
+        if (typeof item !== "object" || item === null || Array.isArray(item)) throw new Error("카드 항목이 객체가 아닙니다.");
+        const id = (item as Record<string, unknown>).id;
+        if (typeof id !== "string" || !allowed.has(id) || cards.has(id)) throw new Error("카드 id가 누락·중복되거나 입력에 없습니다.");
+        cards.set(id, parseCard(JSON.stringify(item)));
+      }
+      if (cards.size !== batch.length) throw new Error("일부 막힘의 카드가 누락됐습니다.");
+      parsed = cards;
+    });
+    if (result.error?.code === "limit") { deferred = selected.length - i; break; }
+    if (!result.ok || !parsed) { failed += batch.length; for (const _ of batch) onProgress(); continue; }
+    for (const incident of batch) {
+      const card = parsed.get(incident.id)!;
+      try {
+        store.saveCard({ id: cardId(incident.id), incident_id: incident.id, title: card.title, reason: card.reason,
+          explanation: card.explanation, example: card.example, question: card.question,
+          rubric_json: JSON.stringify(card.rubric), model_answer: card.modelAnswer, source_path: incident.source_path }, new Date().toISOString());
+        generated++;
+      } catch { failed++; }
+      onProgress();
+    }
   }
   return { generated, failed, deferred };
 }

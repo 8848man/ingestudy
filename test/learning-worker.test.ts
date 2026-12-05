@@ -68,17 +68,43 @@ describe("학습 작업자", () => {
       let calls = 0;
       const runner: AiRunner = {
         name: "fake-cli",
-        async run() { calls++; return { ok: true, tool: "fake-cli", durationMs: 4, output: '{"category":"tool_usage","confidence":0.7}' }; },
+        async run(req) {
+          calls++;
+          const ids = (JSON.parse(req.prompt.slice(req.prompt.lastIndexOf("막힘: ") + 4)) as Array<{ id: string }>).map((item) => item.id);
+          return { ok: true, tool: "fake-cli", durationMs: 4, output: JSON.stringify(ids.map((id) => ({ id, category: "tool_usage", confidence: 0.7 }))) };
+        },
       };
       const clock = () => new Date("2026-12-04T12:00:00");
       const worker = new LearningWorker(store, runner, 2, clock);
-      expect(await worker.classifyPending()).toEqual({ classified: 2, deferred: 8, failed: 0 });
-      expect(calls).toBe(2);
-      expect(store.allJobs()).toHaveLength(2);
-      expect(store.activeIncidents().filter((r) => r.category === "tool_usage")).toHaveLength(2);
-      expect(await worker.classifyPending()).toEqual({ classified: 0, deferred: 8, failed: 0 });
-      expect(calls).toBe(2);
+      expect(await worker.classifyPending()).toEqual({ classified: 10, deferred: 0, failed: 0 });
+      expect(calls).toBe(1);
+      expect(store.allJobs()).toHaveLength(1);
+      expect(store.activeIncidents().filter((r) => r.category === "tool_usage")).toHaveLength(10);
+      expect(await worker.classifyPending()).toEqual({ classified: 0, deferred: 0, failed: 0 });
+      expect(calls).toBe(1);
     } finally { store.close(); fixture.cleanup(); }
+  });
+
+  it("51건은 50건과 1건으로 나누고, 호출 한도에 걸린 나머지는 남긴다", async () => {
+    const store = new Store();
+    try {
+      const now = "2026-12-04T12:00:00";
+      const source = store.upsertSource({ path: "projects/synthetic.md", mtimeMs: 1, size: 1, sha256: "synthetic" }, now);
+      store.replaceIncidents(source, "projects/synthetic.md", Array.from({ length: 51 }, (_, index) => ({
+        id: `synthetic-${index}`, kind: "work_note_blocked" as const, projectSlug: "synthetic", month: "2026-12",
+        occurredOn: null, issueId: null, quote: `합성 막힘 ${index}`, links: [],
+      })), now);
+      const sizes: number[] = [];
+      const runner: AiRunner = { name: "fake-cli", async run(req) {
+        const ids = (JSON.parse(req.prompt.slice(req.prompt.lastIndexOf("막힘: ") + 4)) as Array<{ id: string }>).map((item) => item.id);
+        sizes.push(ids.length);
+        return { ok: true, tool: "fake-cli", durationMs: 1, output: JSON.stringify(ids.map((id) => ({ id, category: "tool_usage", confidence: 0.8 }))) };
+      } };
+      const worker = new LearningWorker(store, runner, 1, () => new Date(now));
+      expect(await worker.classifyPending()).toEqual({ classified: 50, deferred: 1, failed: 0 });
+      expect(sizes).toEqual([50]);
+      expect(store.unclassifiedIncidents()).toHaveLength(1);
+    } finally { store.close(); }
   });
 
   it("잘못된 분류는 실패로 기록하고 원본 사건을 미분류로 둔다", async () => {
@@ -86,9 +112,12 @@ describe("학습 작업자", () => {
     const store = new Store();
     try {
       await ingestIncidents(new FsVaultReader(fixture.root), store);
-      const runner: AiRunner = { name: "fake-cli", async run() { return { ok: true, tool: "fake-cli", durationMs: 2, output: '{"category":"unknown","confidence":0.7}' }; } };
+      const runner: AiRunner = { name: "fake-cli", async run(req) {
+        const ids = (JSON.parse(req.prompt.slice(req.prompt.lastIndexOf("막힘: ") + 4)) as Array<{ id: string }>).map((item) => item.id);
+        return { ok: true, tool: "fake-cli", durationMs: 2, output: JSON.stringify(ids.map((id) => ({ id, category: "unknown", confidence: 0.7 }))) };
+      } };
       const result = await new LearningWorker(store, runner, 1).classifyPending();
-      expect(result).toEqual({ classified: 0, deferred: 9, failed: 1 });
+      expect(result).toEqual({ classified: 0, deferred: 0, failed: 10 });
       expect(store.allJobs()[0]?.status).toBe("failed");
       expect(store.activeIncidents().every((r) => r.category === null)).toBe(true);
     } finally { store.close(); fixture.cleanup(); }
@@ -96,5 +125,7 @@ describe("학습 작업자", () => {
 
   it("프롬프트에서 알려진 비밀·연락처 패턴을 가린다", () => {
     expect(redactForAi("token=abc123 user@example.com 010-1234-5678")).toBe("token=[REDACTED:secret] [REDACTED:email] [REDACTED:phone]");
+    const redacted = redactForAi(JSON.stringify([{ id: "synthetic", quote: "token=abc123 다음 단계" }]));
+    expect(JSON.parse(redacted)).toEqual([{ id: "synthetic", quote: "token=[REDACTED:secret] 다음 단계" }]);
   });
 });

@@ -11,6 +11,31 @@ import { copyFixtureVault } from "./helpers.js";
 
 const draft = { title: "합성 카드", reason: "합성 문제에서 막혔다", explanation: "두 단계를 확인한다", example: "예시 상황", question: "새 상황에 어떻게 적용할까?", rubric: ["원인을 찾는다", "재발을 막는다"], modelAnswer: "원인을 찾고 재발을 막는다" };
 
+it("카드 두 장을 한 번 호출해 만들고 불완전한 응답은 저장하지 않는다", async () => {
+  const fixture = copyFixtureVault();
+  const store = new Store();
+  try {
+    await ingestIncidents(new FsVaultReader(fixture.root), store);
+    const incidents = store.activeIncidents().slice(0, 2);
+    for (const incident of incidents) store.setIncidentCategory(incident.id, "concept_gap", 0.9, new Date().toISOString());
+    let calls = 0;
+    let complete = false;
+    const runner: AiRunner = { name: "fake-cli", async run(req) {
+      calls++;
+      const ids = [...req.prompt.matchAll(/"id":"([^"]+)"/g)].map((match) => match[1]);
+      return { ok: true, tool: "fake-cli", durationMs: 1, output: JSON.stringify((complete ? ids : ids.slice(0, 1)).map((id) => ({ ...draft, id }))) };
+    } };
+    const worker = new LearningWorker(store, runner, 10);
+    expect(await generateCards(store, worker, 2)).toEqual({ generated: 0, failed: 2, deferred: 0 });
+    expect(store.activeCards()).toHaveLength(0);
+    expect(store.allJobs()[0]?.status).toBe("failed");
+    complete = true;
+    expect(await generateCards(store, worker, 2)).toEqual({ generated: 2, failed: 0, deferred: 0 });
+    expect(calls).toBe(2);
+    expect(store.activeCards()).toHaveLength(2);
+  } finally { store.close(); fixture.cleanup(); }
+});
+
 describe("카드와 평가", () => {
   it("필수 필드와 2~4개 평가 기준을 검증한다", () => {
     expect(parseCard(JSON.stringify(draft))).toEqual(draft);
@@ -54,7 +79,7 @@ describe("카드와 평가", () => {
       const incident = store.activeIncidents()[0]!;
       store.setIncidentCategory(incident.id, "concept_gap", 0.9, new Date().toISOString());
       const runner: AiRunner = { name: "fake-cli", async run(req) {
-        return { ok: true, tool: "fake-cli", durationMs: 1, output: req.kind === "generate_set" ? JSON.stringify(req.trigger === "feedback" ? { ...draft, title: "합성 후속 카드" } : draft) : JSON.stringify({ criteria: [
+        return { ok: true, tool: "fake-cli", durationMs: 1, output: req.kind === "generate_set" ? JSON.stringify(req.trigger === "feedback" ? { ...draft, title: "합성 후속 카드" } : [...req.prompt.matchAll(/"id":"([^"]+)"/g)].map((match) => ({ ...draft, id: match[1] }))) : JSON.stringify({ criteria: [
           { criterion: "원인을 찾는다", status: "충족", evidence: "원인을 제시함" },
           { criterion: "재발을 막는다", status: "부분", evidence: "방지책이 모호함" },
         ] }) };
