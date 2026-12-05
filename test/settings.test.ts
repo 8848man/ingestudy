@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
@@ -40,4 +40,28 @@ it("설정 변경은 localhost 요청과 같은 출처만 허용한다", async (
     expect((await fetch(`${base}/api/settings`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).status).toBe(200);
     expect(settings.aiTool).toBe("codex");
   } finally { server.close(); store.close(); }
+});
+
+it("허락 전에는 Obsidian 설정 파일의 볼트 경로를 후보에 넣지 않는다", async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "ingestudy-settings-")); tempDirs.push(dir);
+  const configDir = path.join(dir, "obsidian"); mkdirSync(configDir);
+  const vault = path.join(dir, "external-vault");
+  writeFileSync(path.join(configDir, "obsidian.json"), JSON.stringify({ vaults: { one: { path: vault } } }));
+  const previous = process.env.APPDATA;
+  process.env.APPDATA = dir;
+  const store = new Store();
+  let settings = loadConfig({ INGESTUDY_DATA_DIR: dir });
+  const server = createServer({ store, webDir: null, vaultConfigured: false, getSettings: () => settings });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const before = await (await fetch(`${base}/api/vault/candidates`)).json() as { candidates: string[] };
+    expect(before.candidates).not.toContain(vault);
+    settings = { ...settings, obsidianDiscoveryAllowed: true };
+    const after = await (await fetch(`${base}/api/vault/candidates`)).json() as { candidates: string[] };
+    expect(after.candidates).toContain(vault);
+  } finally {
+    server.close(); store.close();
+    if (previous === undefined) delete process.env.APPDATA; else process.env.APPDATA = previous;
+  }
 });

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 
 interface Settings {
   vaultPath: string | null;
+  obsidianDiscoveryAllowed: boolean;
   vaultScope: readonly string[];
   aiTool: "claude" | "codex";
   aiBinPath: string | null;
@@ -26,7 +27,7 @@ export function SettingsView() {
     setSaving(true);
     try {
       const response = await fetch("/api/settings", { method: "PUT", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ vaultPath: settings.vaultPath || null, aiTool: settings.aiTool, aiBinPath: settings.aiBinPath || null,
+        body: JSON.stringify({ vaultPath: settings.vaultPath || null, obsidianDiscoveryAllowed: settings.obsidianDiscoveryAllowed, aiTool: settings.aiTool, aiBinPath: settings.aiBinPath || null,
           aiDailyLimit: settings.aiDailyLimit, prefetchCards: settings.prefetchCards }) });
       const body = await response.json() as { settings?: Settings; error?: string };
       if (!response.ok || !body.settings) throw new Error(body.error === "local_only" ? "설정 변경은 PC의 localhost에서만 할 수 있습니다." : body.error ?? "저장 실패");
@@ -58,7 +59,7 @@ export function SettingsView() {
         <div className="field">
           <label htmlFor="vault">볼트 루트 경로</label>
           <input id="vault" value={settings.vaultPath ?? ""} placeholder="절대 경로" onChange={(event) => setSettings({ ...settings, vaultPath: event.target.value || null })} />
-          <span className="hint">경로를 바꿔도 저장된 기록을 자동으로 다시 읽지 않습니다. 저장 뒤 <code>npm run scan</code>을 다시 실행하세요.</span>
+          <span className="hint">경로를 저장한 뒤 오늘 화면의 학습 준비 버튼으로 새 기록을 읽으세요.</span>
         </div>
         <ul className="scope-list">
           <li><span>읽는 범위</span><span>{settings.vaultScope.map((scope) => <code key={scope} style={{ marginRight: 6 }}>{scope}/</code>)}아래 <code>.md</code>만 (고정)</span></li>

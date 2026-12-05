@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 
 import { SettingsView } from "./SettingsPage.js";
+import { FirstRun } from "./FirstRun.js";
+import { PreparePanel } from "./PreparePanel.js";
 import { type Card, CATEGORY_LABELS, categoryLabel, isLearningCategory, obsidianLink } from "./studyFlow.js";
 import { useHealth } from "./useHealth.js";
 
@@ -34,6 +36,7 @@ function viewFromHash(): View { return window.location.hash === "#settings" ? "s
 export function IngestPage() {
   const [view, setView] = useState<View>(viewFromHash);
   const [openCount, setOpenCount] = useState<number | null>(null);
+  const [skipped, setSkipped] = useState(() => localStorage.getItem("first-run-skipped") === "yes");
   const { connection, vaultConfigured } = useHealth();
   useEffect(() => {
     const onHash = () => setView(viewFromHash());
@@ -54,7 +57,8 @@ export function IngestPage() {
       </div>
     </aside>
     <main className="page">
-      {view === "today" ? <TodayView vaultConfigured={vaultConfigured} onCount={setOpenCount} /> : <SettingsView />}
+      {view === "today" && vaultConfigured === false && !skipped ? <FirstRun onSkip={() => { localStorage.setItem("first-run-skipped", "yes"); setSkipped(true); }} />
+        : view === "today" ? <>{vaultConfigured === false && <div className="notice" style={{ marginBottom: 16 }}>지식 DB가 연결되지 않았습니다. <button className="btn small" type="button" onClick={() => setSkipped(false)}>연결하기</button></div>}<TodayView vaultConfigured={vaultConfigured} onCount={setOpenCount} /></> : <SettingsView />}
     </main>
   </div>;
 }
@@ -135,12 +139,11 @@ function TodayView({ vaultConfigured, onCount }: { vaultConfigured: boolean | nu
           <div className="panel-body">
             <ol className="subtle" style={{ margin: 0, paddingLeft: 18, display: "grid", gap: 6 }}>
               <li>{vaultConfigured ? "볼트 경로 설정됨" : <><a href="#settings">설정</a>에서 볼트 경로 넣기</>}</li>
-              <li><code>npm run scan</code> — 바뀐 파일만 읽어 막힘 뽑기</li>
-              <li><code>npm run classify</code> — 미분류 막힘 분류{unclassified ? ` (${unclassified}건 남음)` : ""}</li>
-              <li><code>npm run generate</code> — 학습 후보로 카드 만들기</li>
+              <li>학습 준비 버튼으로 새 기록 읽기와 카드 만들기{unclassified ? ` · 미분류 ${unclassified}건` : ""}</li>
             </ol>
           </div>
         </section>
+        {vaultConfigured && <PreparePanel />}
         <div className="notice" style={{ marginTop: 16 }}>결정 카드(4단계), 폰 연결 상태(1단계), 주간 정리(3단계)는 아직 없습니다.</div>
       </div>
     </div>

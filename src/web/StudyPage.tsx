@@ -143,9 +143,8 @@ function TodayTab() {
     <div className="panel soft">
       <div className="label">PC에서 할 일</div>
       <ol className="subtle" style={{ margin: 0, paddingLeft: 18 }}>
-        <li><code>npm run scan</code> — 볼트에서 막힘 뽑기</li>
-        <li><code>npm run classify</code> — 막힘 분류</li>
-        <li><code>npm run generate</code> — 학습 카드 만들기</li>
+          <li>PC의 오늘 화면에서 지식 DB를 연결해 주세요.</li>
+          <li>새 기록 읽고 카드 만들기를 눌러 학습을 준비해 주세요.</li>
       </ol>
     </div>
     <div className="actions"><a className="btn full" href="/ingest">PC 관제 화면 열기</a></div>
