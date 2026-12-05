@@ -10,6 +10,7 @@ import { checkVault, commonVaultPaths, obsidianVaultPaths } from "../core/vault/
 import type { Preparation } from "../core/prepare.js";
 import type { Devices } from "../core/devices.js";
 import type { NetworkAccess } from "./network.js";
+import type { TailscaleStatus } from "./tailscale.js";
 
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -20,6 +21,9 @@ const MIME: Record<string, string> = {
   ".webmanifest": "application/manifest+json; charset=utf-8",
   ".png": "image/png",
 };
+
+/** 서비스 워커와 manifest는 늘 새로 받게 한다(옛 화면이 남지 않도록). */
+const NO_CACHE = new Set(["/sw.js", "/manifest.webmanifest", "/index.html"]);
 
 export interface ServerDeps {
   store: Store;
@@ -35,14 +39,20 @@ export interface ServerDeps {
   devices?: Devices;
   /** 같은 네트워크 열기 켜기/끄기 */
   network?: NetworkAccess;
+  /** Tailscale HTTPS 켜기/끄기 */
+  tailscale?: { status(): Promise<TailscaleStatus>; setEnabled(enabled: boolean): Promise<TailscaleStatus> };
 }
 
-/** 이 PC에서 온 요청인지: 루프백 주소로 들어왔고 Host도 루프백이어야 한다. */
+/**
+ * 이 PC에서 온 요청인지: 루프백 주소로 들어왔고 Host도 루프백이어야 한다.
+ * 프록시(`tailscale serve` 등)를 거친 요청은 루프백으로 들어와도 PC 밖 요청으로 본다.
+ */
 function isLocalRequest(req: http.IncomingMessage): boolean {
   const address = req.socket.remoteAddress;
   const host = req.headers.host ?? "";
   return (address === "127.0.0.1" || address === "::1" || address === "::ffff:127.0.0.1")
-    && /^(127\.0\.0\.1|localhost)(:\d+)?$/.test(host);
+    && /^(127\.0\.0\.1|localhost)(:\d+)?$/.test(host)
+    && !req.headers["x-forwarded-for"] && !req.headers["x-forwarded-host"] && !req.headers.forwarded;
 }
 
 function localSettingsRequest(req: http.IncomingMessage): boolean {
@@ -101,7 +111,8 @@ export function createServer(deps: ServerDeps): http.Server {
       if (!localSettingsRequest(req)) return sendJson(res, 403, { error: "local_only" });
       const devices = deps.devices;
       if (url.pathname === "/api/devices" && req.method === "GET") {
-        return sendJson(res, 200, { network: deps.network?.status() ?? null, code: devices.currentCode(), devices: devices.list() });
+        return sendJson(res, 200, { network: deps.network?.status() ?? null, tailscale: deps.tailscale ? await deps.tailscale.status() : null,
+          code: devices.currentCode(), devices: devices.list() });
       }
       if (url.pathname === "/api/devices/code" && req.method === "POST") return sendJson(res, 201, { code: devices.issueCode() });
       if (url.pathname === "/api/devices/code" && req.method === "DELETE") { devices.clearCode(); return sendJson(res, 200, { ok: true }); }
@@ -112,6 +123,14 @@ export function createServer(deps: ServerDeps): http.Server {
           if (typeof body.enabled !== "boolean") return sendJson(res, 400, { error: "invalid_network" });
           deps.network.setEnabled(body.enabled);
           return sendJson(res, 202, { network: deps.network.status() });
+        } catch { return sendJson(res, 400, { error: "invalid_json" }); }
+      }
+      if (url.pathname === "/api/devices/tailscale" && req.method === "POST") {
+        if (!deps.tailscale) return sendJson(res, 404, { error: "not_found" });
+        try {
+          const body = await readJson(req);
+          if (typeof body.enabled !== "boolean") return sendJson(res, 400, { error: "invalid_tailscale" });
+          return sendJson(res, 200, { tailscale: await deps.tailscale.setEnabled(body.enabled) });
         } catch { return sendJson(res, 400, { error: "invalid_json" }); }
       }
       const action = /^\/api\/devices\/(\d+)\/(approve|revoke)$/.exec(url.pathname);
@@ -259,12 +278,13 @@ export function createServer(deps: ServerDeps): http.Server {
     if (!abs.startsWith(path.resolve(deps.webDir) + path.sep)) return sendJson(res, 403, { error: "forbidden" });
     try {
       const body = await fs.readFile(abs);
-      res.writeHead(200, { "content-type": MIME[path.extname(abs)] ?? "application/octet-stream" });
+      res.writeHead(200, { "content-type": MIME[path.extname(abs)] ?? "application/octet-stream",
+        ...(NO_CACHE.has(rel) ? { "cache-control": "no-cache" } : {}) });
       res.end(body);
     } catch {
       const index = await fs.readFile(path.join(deps.webDir, "index.html")).catch(() => null);
       if (!index) return sendJson(res, 404, { error: "not_found" });
-      res.writeHead(200, { "content-type": MIME[".html"]! });
+      res.writeHead(200, { "content-type": MIME[".html"]!, "cache-control": "no-cache" });
       res.end(index);
     }
   });

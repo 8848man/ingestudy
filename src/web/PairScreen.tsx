@@ -59,6 +59,6 @@ export function PairScreen({ status, onStatus }: { status: PairStatus; onStatus:
       <span className="hint">PC의 기기 목록에 이 이름으로 보여요.</span>
     </div>
     <div className="actions"><button type="button" className="btn primary full" disabled={busy || !/^\d{6}$/.test(code) || !name.trim()} onClick={() => void pair()}>연결 요청</button></div>
-    <p className="subtle">같은 와이파이에서만 연결돼요. 집 밖 연결은 다음 단계(개인 VPN)에서 붙어요.</p>
+    <p className="subtle">집 밖에서는 PC 기기 화면의 Tailscale HTTPS 주소로 연결해요. 주소마다 연결이 따로라, 앞으로 쓸 주소에서 연결해 주세요.</p>
   </>;
 }
