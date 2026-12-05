@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
 
 import { SettingsView } from "./SettingsPage.js";
+import { DevicesView } from "./DevicesPage.js";
 import { FirstRun } from "./FirstRun.js";
 import { PreparePanel } from "./PreparePanel.js";
 import { type Card, CATEGORY_LABELS, categoryLabel, isLearningCategory, obsidianLink } from "./studyFlow.js";
 import { useHealth } from "./useHealth.js";
 
-type View = "today" | "settings";
+type View = "today" | "devices" | "settings";
 
 interface Incident {
   id: string;
@@ -27,10 +28,11 @@ const PLANNED: Array<{ ico: string; label: string; stage: string }> = [
   { ico: "▥", label: "측정", stage: "3단계" },
   { ico: "▦", label: "주간 정리", stage: "3단계" },
   { ico: "◎", label: "목표", stage: "4단계" },
-  { ico: "▣", label: "기기", stage: "1단계" },
 ];
 
-function viewFromHash(): View { return window.location.hash === "#settings" ? "settings" : "today"; }
+function viewFromHash(): View {
+  return window.location.hash === "#settings" ? "settings" : window.location.hash === "#devices" ? "devices" : "today";
+}
 
 /** PC 흡수·관제 화면 `/ingest` */
 export function IngestPage() {
@@ -49,6 +51,7 @@ export function IngestPage() {
       <nav className="side-nav" aria-label="관제 메뉴">
         <a href="#today" className={view === "today" ? "active" : ""} aria-current={view === "today" ? "page" : undefined}><span className="ico">▤</span>오늘{openCount ? <span className="count">{openCount}</span> : null}</a>
         {PLANNED.map((item) => <span key={item.label} aria-disabled="true" title={`${item.stage} 예정`}><span className="ico">{item.ico}</span>{item.label}<span className="stage">{item.stage}</span></span>)}
+        <a href="#devices" className={view === "devices" ? "active" : ""} aria-current={view === "devices" ? "page" : undefined}><span className="ico">▣</span>기기 · 폰 연결</a>
         <a href="#settings" className={view === "settings" ? "active" : ""} aria-current={view === "settings" ? "page" : undefined}><span className="ico">⚙</span>설정 · 자료 연결</a>
       </nav>
       <div className="side-bottom">
@@ -58,6 +61,7 @@ export function IngestPage() {
     </aside>
     <main className="page">
       {view === "today" && vaultConfigured === false && !skipped ? <FirstRun onSkip={() => { localStorage.setItem("first-run-skipped", "yes"); setSkipped(true); }} />
+        : view === "devices" ? <DevicesView />
         : view === "today" ? <>{vaultConfigured === false && <div className="notice" style={{ marginBottom: 16 }}>지식 DB가 연결되지 않았습니다. <button className="btn small" type="button" onClick={() => setSkipped(false)}>연결하기</button></div>}<TodayView vaultConfigured={vaultConfigured} onCount={setOpenCount} /></> : <SettingsView />}
     </main>
   </div>;
@@ -144,7 +148,7 @@ function TodayView({ vaultConfigured, onCount }: { vaultConfigured: boolean | nu
           </div>
         </section>
         {vaultConfigured && <PreparePanel />}
-        <div className="notice" style={{ marginTop: 16 }}>결정 카드(4단계), 폰 연결 상태(1단계), 주간 정리(3단계)는 아직 없습니다.</div>
+        <div className="notice" style={{ marginTop: 16 }}>폰은 <a href="#devices">기기</a>에서 연결합니다. 결정 카드(4단계), 주간 정리(3단계)는 아직 없습니다.</div>
       </div>
     </div>
   </>;

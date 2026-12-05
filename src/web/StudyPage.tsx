@@ -6,31 +6,57 @@ import {
   evaluationSummary, followUpMessage, nextCardIndex, obsidianLink, studyPhase, verdictClass,
 } from "./studyFlow.js";
 import { useHealth } from "./useHealth.js";
+import { type PairStatus, UNAUTHORIZED_EVENT, apiFetch, fetchPairStatus } from "./api.js";
+import { PairScreen } from "./PairScreen.js";
 
 type Tab = "today" | "settings";
 
 /** 폰 학습 화면 `/study` — 흐름은 docs/ux-flow.md 1장 */
 export function StudyPage() {
   const [tab, setTab] = useState<Tab>("today");
+  const [pair, setPair] = useState<PairStatus>("checking");
   const { connection } = useHealth();
-  const statusLabel = connection === "online" ? "PC 연결됨" : connection === "offline" ? "PC 연결 끊김" : "연결 확인 중";
+  useEffect(() => {
+    const check = () => { void fetchPairStatus().then(setPair); };
+    check();
+    // 쓰는 중에 PC에서 해제되면 연결 화면으로 돌아간다.
+    window.addEventListener(UNAUTHORIZED_EVENT, check);
+    return () => window.removeEventListener(UNAUTHORIZED_EVENT, check);
+  }, []);
+  const paired = pair === "local" || pair === "approved";
+  const statusLabel = pair === "checking" ? "연결 확인 중" : !paired && pair !== "offline" ? "PC 연결 전"
+    : connection === "online" ? "PC 연결됨" : connection === "offline" || pair === "offline" ? "PC 연결 끊김" : "연결 확인 중";
+  const dotClass = statusLabel === "PC 연결됨" ? "" : statusLabel === "PC 연결 끊김" ? "off" : "wait";
   return <div className="study-layout">
     <div className="device">
       <header className="topbar">
         <a className="app-title" href="/study">↗ Ingestudy</a>
-        <div className="pc-status" role="status"><span className={`dot ${connection === "offline" ? "off" : connection === "checking" ? "wait" : ""}`} />{statusLabel}</div>
+        <div className="pc-status" role="status"><span className={`dot ${dotClass}`} />{statusLabel}</div>
       </header>
       <main className="study-main">
-        {tab === "today" ? <TodayTab /> : <SettingsTab />}
+        {pair === "checking" ? <div className="row" style={{ justifyContent: "flex-start" }}><span className="spinner" aria-hidden="true" /><span className="subtle">PC 연결 확인 중…</span></div>
+          : pair === "offline" ? <Offline onRetry={() => { setPair("checking"); void fetchPairStatus().then(setPair); }} />
+          : !paired ? <PairScreen status={pair} onStatus={setPair} />
+          : tab === "today" ? <TodayTab /> : <SettingsTab />}
       </main>
-      <nav className="tabbar" aria-label="하단 메뉴">
+      {paired && <nav className="tabbar" aria-label="하단 메뉴">
         <button type="button" className={tab === "today" ? "active" : ""} aria-current={tab === "today" ? "page" : undefined} onClick={() => setTab("today")}><span className="icon">⌂</span>오늘</button>
         <button type="button" disabled title="1단계 예정"><span className="icon">↻</span>복습<small>준비 중</small></button>
         <button type="button" disabled title="1단계 예정"><span className="icon">◷</span>기록<small>준비 중</small></button>
         <button type="button" className={tab === "settings" ? "active" : ""} aria-current={tab === "settings" ? "page" : undefined} onClick={() => setTab("settings")}><span className="icon">⚙</span>설정</button>
-      </nav>
+      </nav>}
     </div>
   </div>;
+}
+
+function Offline({ onRetry }: { onRetry: () => void }) {
+  return <>
+    <p className="eyebrow">PC 연결</p>
+    <h2>PC에 연결되지 않아요.</h2>
+    <p className="lead">PC에서 Ingestudy가 켜져 있는지, 폰이 PC와 같은 와이파이에 있는지 확인해 주세요.</p>
+    <p className="subtle">PC가 꺼져 있을 때 저장된 카드로 학습하기는 다음 작업(오프라인 카드 저장)에서 붙어요.</p>
+    <div className="actions"><button type="button" className="btn primary full" onClick={onRetry}>다시 연결</button></div>
+  </>;
 }
 
 function Steps({ phase }: { phase: StudyPhase }) {
@@ -64,13 +90,13 @@ function TodayTab() {
   const phase = studyPhase({ loaded, cardCount: cards.length, questionOpen, submitted: submitted !== null, feedbackOpen, feedbackSent: submitted?.feedback ?? null });
 
   useEffect(() => {
-    fetch("/api/cards").then((r) => r.json()).then((data: { cards: Card[] }) => { setCards(data.cards); setLoaded(true); })
+    apiFetch("/api/cards").then((r) => r.json()).then((data: { cards: Card[] }) => { setCards(data.cards); setLoaded(true); })
       .catch(() => { setError("카드를 불러오지 못했습니다. PC 서버가 켜져 있는지 확인하세요."); setLoaded(true); });
   }, []);
   useEffect(() => {
     if (!submitted || (submitted.evaluationStatus !== "pending" && submitted.followUp?.status !== "pending" && submitted.appeal?.status !== "pending")) return;
     const timer = setInterval(() => {
-      fetch(`/api/answers/${submitted.id}`).then((r) => r.json()).then((data: { answer: AnswerState }) => setSubmitted(data.answer))
+      apiFetch(`/api/answers/${submitted.id}`).then((r) => r.json()).then((data: { answer: AnswerState }) => setSubmitted(data.answer))
         .catch(() => setError("평가 상태를 불러오지 못했습니다."));
     }, 2000);
     return () => clearInterval(timer);
@@ -84,7 +110,7 @@ function TodayTab() {
 
   async function refreshCards(pick: (list: Card[]) => number) {
     try {
-      const data = await (await fetch("/api/cards")).json() as { cards: Card[] };
+      const data = await (await apiFetch("/api/cards")).json() as { cards: Card[] };
       setCards(data.cards);
       setSelected(Math.max(0, Math.min(pick(data.cards), data.cards.length - 1)));
       resetCardState();
@@ -96,7 +122,7 @@ function TodayTab() {
     if (!card || !answer.trim() || busy) return;
     setBusy(true);
     try {
-      const res = await fetch("/api/answers", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cardId: card.id, answer }) });
+      const res = await apiFetch("/api/answers", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cardId: card.id, answer }) });
       if (!res.ok) { setError("답안 저장에 실패했습니다. 쓴 답은 그대로 남아 있어요."); return; }
       const data = await res.json() as { id: number };
       setSubmitted({ id: data.id, evaluationStatus: "pending", evaluation: null, feedback: null });
@@ -110,11 +136,11 @@ function TodayTab() {
     if (pendingFeedback === "도움 안 됨" && !feedbackReason) return;
     setBusy(true);
     try {
-      const res = await fetch(`/api/answers/${submitted.id}/feedback`, { method: "POST", headers: { "content-type": "application/json" },
+      const res = await apiFetch(`/api/answers/${submitted.id}/feedback`, { method: "POST", headers: { "content-type": "application/json" },
         body: JSON.stringify({ feedback: pendingFeedback, note, ...(pendingFeedback === "도움 안 됨" ? { reason: feedbackReason } : {}) }) });
       if (!res.ok) { setError("피드백 저장에 실패했습니다."); return; }
       if (pendingFeedback === "딱 좋음") { await refreshCards(() => 0); return; }
-      const data = await (await fetch(`/api/answers/${submitted.id}`)).json() as { answer: AnswerState };
+      const data = await (await apiFetch(`/api/answers/${submitted.id}`)).json() as { answer: AnswerState };
       setSubmitted(data.answer);
       window.scrollTo(0, 0);
     } catch { setError("PC 서버에 연결하지 못했습니다."); }
@@ -124,7 +150,7 @@ function TodayTab() {
     if (!submitted || !appealReason.trim() || busy) return;
     setBusy(true);
     try {
-      const res = await fetch(`/api/answers/${submitted.id}/appeal`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ reason: appealReason }) });
+      const res = await apiFetch(`/api/answers/${submitted.id}/appeal`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ reason: appealReason }) });
       if (!res.ok) { setError("이의 제기 저장에 실패했습니다."); return; }
       setSubmitted({ ...submitted, appeal: { reason: appealReason.trim(), status: "pending", evaluation: null } });
     } catch { setError("PC 서버에 연결하지 못했습니다."); }
@@ -294,13 +320,14 @@ function Appeal(props: { submitted: AnswerState; open: boolean; setOpen: (v: boo
   </div>;
 }
 
-interface PublicSettings { vaultPath: string | null; aiTool: string; aiDailyLimit: number; prefetchCards: number }
+/** PC에서는 vaultPath, 폰에서는 경로 없이 vaultConnected만 온다. */
+interface PublicSettings { vaultPath?: string | null; vaultConnected?: boolean; aiTool: string; aiDailyLimit: number; prefetchCards: number }
 
 function SettingsTab() {
   const [settings, setSettings] = useState<PublicSettings | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
-    fetch("/api/settings").then((r) => r.json()).then((body: { settings: PublicSettings }) => setSettings(body.settings))
+    apiFetch("/api/settings").then((r) => r.json()).then((body: { settings: PublicSettings }) => setSettings(body.settings))
       .catch(() => setError("설정을 불러오지 못했습니다."));
   }, []);
   return <>
@@ -309,14 +336,14 @@ function SettingsTab() {
     <p className="lead">폰에서는 설정을 읽기만 해요. 바꾸려면 PC의 <code>/ingest</code> → 설정 · 자료 연결에서 바꿔 주세요.</p>
     {error && <div className="panel alert" role="alert">{error}</div>}
     {settings && <div className="panel info-list">
-      <div className="info-row"><span>볼트 연결</span><strong>{settings.vaultPath ? "연결됨" : "미설정"}</strong></div>
+      <div className="info-row"><span>볼트 연결</span><strong>{(settings.vaultConnected ?? Boolean(settings.vaultPath)) ? "연결됨" : "미설정"}</strong></div>
       <div className="info-row"><span>AI 실행 도구</span><strong>{settings.aiTool}</strong></div>
       <div className="info-row"><span>하루 호출 상한</span><strong>{settings.aiDailyLimit}회</strong></div>
       <div className="info-row"><span>미리 만들 카드 수</span><strong>{settings.prefetchCards}장</strong></div>
     </div>}
     <div className="panel soft" style={{ marginTop: 12 }}>
       <div className="label">준비 중 (1단계)</div>
-      <p className="subtle" style={{ margin: 0 }}>하루 학습량·알림 시간, PC 페어링, 오프라인 저장 카드는 1단계에서 붙어요.</p>
+      <p className="subtle" style={{ margin: 0 }}>하루 학습량·알림 시간, 오프라인 저장 카드는 1단계에서 붙어요. 이 폰의 연결 해제는 PC 관제 화면 → 기기에서 해요.</p>
     </div>
   </>;
 }
