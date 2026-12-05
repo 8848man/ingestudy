@@ -136,6 +136,7 @@ textarea { min-height: 130px; resize: vertical; line-height: 1.55; }
 .side-nav .stage { margin-left: auto; font-size: 10px; font-weight: 700; color: #a2ada5; }
 .side-bottom { margin-top: auto; padding: 14px 12px 0; border-top: 1px solid #dae4da; display: grid; gap: 8px; font-size: 12px; color: var(--muted); }
 .page { padding: 28px clamp(22px, 3vw, 46px) 46px; min-width: 0; }
+.page > .notice:first-child { position: sticky; top: 0; z-index: 2; }
 .page-head { margin-bottom: 22px; }
 .page-head h1 { font-size: clamp(24px, 2.4vw, 32px); line-height: 1.2; letter-spacing: -.055em; margin: 0 0 6px; }
 .page-head p { color: var(--muted); font-size: 13px; margin: 0; max-width: 760px; }

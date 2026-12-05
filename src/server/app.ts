@@ -6,6 +6,8 @@ import type { LearningWorker } from "../core/ai/worker.js";
 import { evaluateAnswer, generateFollowUp, reviewAppeal } from "../core/ai/cards.js";
 import { probeCli } from "../core/ai/runner.js";
 import type { Settings } from "../core/config.js";
+import { checkVault, commonVaultPaths, obsidianVaultPaths } from "../core/vault/discovery.js";
+import type { Preparation } from "../core/prepare.js";
 
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -24,6 +26,7 @@ export interface ServerDeps {
   getSettings?: () => Settings;
   updateSettings?: (input: unknown) => Settings;
   getWorker?: () => LearningWorker;
+  preparation?: Preparation;
 }
 
 function localSettingsRequest(req: http.IncomingMessage): boolean {
@@ -66,6 +69,26 @@ export function createServer(deps: ServerDeps): http.Server {
       const settings = deps.getSettings();
       try { return sendJson(res, 200, { tool: settings.aiTool, ...await probeCli(settings.aiTool, settings.aiBinPath) }); }
       catch (error) { return sendJson(res, 200, { tool: settings.aiTool, error: error instanceof Error ? error.message : "도구 확인 실패" }); }
+    }
+    if (url.pathname === "/api/vault/check" && req.method === "POST") {
+      if (!localSettingsRequest(req)) return sendJson(res, 403, { error: "local_only" });
+      try {
+        const body = await readJson(req);
+        if (typeof body.path !== "string" || !path.isAbsolute(body.path)) return sendJson(res, 400, { error: "invalid_path" });
+        return sendJson(res, 200, await checkVault(body.path));
+      } catch { return sendJson(res, 400, { error: "invalid_json" }); }
+    }
+    if (url.pathname === "/api/prepare" && req.method === "POST") {
+      if (!localSettingsRequest(req)) return sendJson(res, 403, { error: "local_only" });
+      if (!deps.preparation) return sendJson(res, 404, { error: "not_found" });
+      try { return deps.preparation.start() ? sendJson(res, 202, deps.preparation.snapshot()) : sendJson(res, 409, { error: "already_running" }); }
+      catch (error) { return sendJson(res, 400, { error: error instanceof Error ? error.message : "prepare_failed" }); }
+    }
+    if (url.pathname === "/api/prepare/stop" && req.method === "POST") {
+      if (!localSettingsRequest(req)) return sendJson(res, 403, { error: "local_only" });
+      if (!deps.preparation) return sendJson(res, 404, { error: "not_found" });
+      deps.preparation.stop();
+      return sendJson(res, 202, deps.preparation.snapshot());
     }
     if (req.method === "POST" && url.pathname === "/api/answers") {
       try {
@@ -121,6 +144,13 @@ export function createServer(deps: ServerDeps): http.Server {
       return sendJson(res, 200, { ok: true, vaultConfigured: deps.getSettings ? deps.getSettings().vaultPath !== null : deps.vaultConfigured });
     }
     if (url.pathname === "/api/settings" && deps.getSettings) return sendJson(res, 200, { settings: deps.getSettings() });
+    if (url.pathname === "/api/vault/candidates") {
+      if (!localSettingsRequest(req)) return sendJson(res, 403, { error: "local_only" });
+      const paths = await commonVaultPaths();
+      if (deps.getSettings?.().obsidianDiscoveryAllowed) paths.push(...await obsidianVaultPaths());
+      return sendJson(res, 200, { candidates: [...new Set(paths)] });
+    }
+    if (url.pathname === "/api/prepare" && deps.preparation) return sendJson(res, 200, deps.preparation.snapshot());
     if (url.pathname === "/api/incidents") {
       const rows = deps.store.activeIncidents().map((r) => ({
         id: r.id,

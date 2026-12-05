@@ -52,12 +52,13 @@ export class LearningWorker {
   }
 
   /** 미분류 사건만 처리한다. 실패 시 분류하지 않고 다음 실행에 남긴다. */
-  async classifyPending(): Promise<{ classified: number; deferred: number; failed: number }> {
+  async classifyPending(shouldStop: () => boolean = () => false, onProgress: () => void = () => {}): Promise<{ classified: number; deferred: number; failed: number }> {
     const pending = this.store.unclassifiedIncidents();
     let classified = 0;
     let deferred = 0;
     let failed = 0;
     for (let index = 0; index < pending.length; index++) {
+      if (shouldStop()) break;
       const incident = pending[index]!;
       let parsed: ReturnType<typeof parseCategory> | undefined;
       const prompt = `다음 막힘을 정확히 한 분류로 제안하세요. 추론은 사용자 사실로 단정하지 마세요. JSON 객체만 출력하세요: {"category":"concept_gap|tool_usage|missing_procedure|environment|pending_decision","confidence":0.0}.\n분류 뜻: concept_gap=개념 부족, tool_usage=도구 사용법, missing_procedure=절차 누락, environment=환경 문제, pending_decision=결정 대기.\n막힘: ${redactForAi(incident.quote.slice(0, 2000))}`;
@@ -68,10 +69,12 @@ export class LearningWorker {
       }
       if (!result.ok || !parsed) {
         failed++;
+        onProgress();
         continue;
       }
       this.store.setIncidentCategory(incident.id, parsed.category, parsed.confidence, this.clock().toISOString());
       classified++;
+      onProgress();
     }
     return { classified, deferred, failed };
   }
