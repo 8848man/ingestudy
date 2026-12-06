@@ -156,6 +156,18 @@ function TodayTab() {
     } catch { setError("PC 서버에 연결하지 못했습니다."); }
     finally { setBusy(false); }
   }
+  async function retry(kind: "follow-up" | "appeal") {
+    if (!submitted || busy) return;
+    setBusy(true);
+    try {
+      const res = await apiFetch(`/api/answers/${submitted.id}/${kind}/retry`, { method: "POST" });
+      if (!res.ok) { setError("재시도를 시작하지 못했습니다. PC 연결과 학습 작업자 설정을 확인하세요."); return; }
+      const data = await (await apiFetch(`/api/answers/${submitted.id}`)).json() as { answer: AnswerState };
+      setSubmitted(data.answer);
+      setError("");
+    } catch { setError("PC 서버에 연결하지 못했습니다."); }
+    finally { setBusy(false); }
+  }
 
   const errorBox = error ? <div className="panel alert" role="alert" style={{ marginBottom: 14 }}>{error}</div> : null;
 
@@ -192,7 +204,8 @@ function TodayTab() {
         <p className="lead">{message.detail}</p>
         {status === "ready"
           ? <div className="actions"><button type="button" className="btn primary full" onClick={() => void refreshCards((list) => Math.max(0, list.findIndex((item) => item.id === submitted.followUp?.card_id)))}>새 카드로 이어 가기 →</button></div>
-          : <div className="actions"><button type="button" className="btn primary full" onClick={() => void refreshCards((list) => nextCardIndex(list, currentId))}>대기열의 다음 카드로 →</button></div>}
+          : <div className="actions"><button type="button" className="btn primary full" disabled={busy} onClick={() => void retry("follow-up")}>다음 세트 다시 만들기</button>
+            <button type="button" className="btn full" onClick={() => void refreshCards((list) => nextCardIndex(list, currentId))}>대기열의 다음 카드로 →</button></div>}
       </>}
     </>;
   }
@@ -252,7 +265,7 @@ function TodayTab() {
       {submitted.evaluationStatus === "pending" ? <div className="row" style={{ justifyContent: "flex-start" }}><span className="spinner" aria-hidden="true" /><span className="subtle">AI 평가 중 · 기다리지 않고 진행해도 돼요</span></div>
         : submitted.evaluationStatus === "failed" ? <p className="subtle" style={{ margin: 0 }}>평가에 실패했어요. 위의 기준표와 모범 답안으로 확인하세요.</p>
         : <EvaluationList evaluation={submitted.evaluation} />}
-      {submitted.evaluationStatus === "done" && <Appeal submitted={submitted} open={appealOpen} setOpen={setAppealOpen} reason={appealReason} setReason={setAppealReason} onSend={() => void sendAppeal()} busy={busy} />}
+      {submitted.evaluationStatus === "done" && <Appeal submitted={submitted} open={appealOpen} setOpen={setAppealOpen} reason={appealReason} setReason={setAppealReason} onSend={() => void sendAppeal()} onRetry={() => void retry("appeal")} busy={busy} />}
     </div>
     <div className="actions"><button type="button" className="btn primary full" onClick={() => { setFeedbackOpen(true); window.scrollTo(0, 0); }}>피드백 남기기 →</button></div>
   </>;
@@ -296,8 +309,8 @@ function EvaluationList({ evaluation }: { evaluation: Evaluation | null }) {
   </li>)}</ul>;
 }
 
-function Appeal(props: { submitted: AnswerState; open: boolean; setOpen: (v: boolean) => void; reason: string; setReason: (v: string) => void; onSend: () => void; busy: boolean }) {
-  const { submitted, open, setOpen, reason, setReason, onSend, busy } = props;
+function Appeal(props: { submitted: AnswerState; open: boolean; setOpen: (v: boolean) => void; reason: string; setReason: (v: string) => void; onSend: () => void; onRetry: () => void; busy: boolean }) {
+  const { submitted, open, setOpen, reason, setReason, onSend, onRetry, busy } = props;
   const appeal = submitted.appeal;
   if (appeal) {
     const label = appeal.status === "pending" ? "재평가 중…" : appeal.status === "deferred" ? "호출 한도로 재평가를 미뤘어요." : appeal.status === "failed" ? "재평가에 실패했어요." : "재평가 결과";
@@ -305,6 +318,7 @@ function Appeal(props: { submitted: AnswerState; open: boolean; setOpen: (v: boo
       <div className="label">평가 이의</div>
       <p className="quote" style={{ marginTop: 0 }}>{appeal.reason}</p>
       <div className="row" style={{ justifyContent: "flex-start" }}>{appeal.status === "pending" && <span className="spinner" aria-hidden="true" />}<span className="subtle">{label}</span></div>
+      {(appeal.status === "deferred" || appeal.status === "failed") && <div className="actions"><button type="button" className="btn small" disabled={busy} onClick={onRetry}>재평가 다시 시도</button></div>}
       {appeal.evaluation && <div style={{ marginTop: 8 }}><EvaluationList evaluation={appeal.evaluation} /></div>}
     </div>;
   }

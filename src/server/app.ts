@@ -223,6 +223,18 @@ export function createServer(deps: ServerDeps): http.Server {
         return sendJson(res, 202, { ok: true });
       } catch { return sendJson(res, 400, { error: "invalid_json" }); }
     }
+    const retry = /^\/api\/answers\/(\d+)\/(follow-up|appeal)\/retry$/.exec(url.pathname);
+    if (req.method === "POST" && retry) {
+      const id = Number(retry[1]);
+      if (!deps.store.getAnswer(id)) return sendJson(res, 404, { error: "not_found" });
+      const worker = deps.getWorker?.() ?? deps.worker;
+      if (!worker) return sendJson(res, 503, { error: "worker_unavailable" });
+      const accepted = retry[2] === "follow-up" ? deps.store.retryFollowUp(id) : deps.store.retryAppeal(id);
+      if (!accepted) return sendJson(res, 409, { error: "retry_unavailable" });
+      if (retry[2] === "follow-up") void generateFollowUp(deps.store, worker, id);
+      else void reviewAppeal(deps.store, worker, id);
+      return sendJson(res, 202, { ok: true });
+    }
     if (req.method !== "GET") return sendJson(res, 405, { error: "method_not_allowed" });
 
     if (url.pathname === "/api/health") {
