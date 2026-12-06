@@ -202,7 +202,8 @@ export function createServer(deps: ServerDeps): http.Server {
         const id = Number(url.pathname.split("/")[3]);
         const body = await readJson(req);
         const validReasons = ["주제가 안 맞음", "설명이 별로"];
-        if (!deps.store.getAnswer(id) || !["어려움", "딱 좋음", "쉬움", "이미 앎", "도움 안 됨"].includes(body.feedback as string)
+        if (!deps.store.getAnswer(id) || deps.store.getKnownCheck(deps.store.getAnswer(id)!.card_id)
+          || !["어려움", "딱 좋음", "쉬움", "이미 앎", "도움 안 됨"].includes(body.feedback as string)
           || (body.note !== undefined && (typeof body.note !== "string" || body.note.length > 1000))
           || (body.feedback === "도움 안 됨" && !validReasons.includes(body.reason as string))
           || (body.reason !== undefined && (body.feedback !== "도움 안 됨" || !validReasons.includes(body.reason as string)))) {
@@ -280,8 +281,14 @@ export function createServer(deps: ServerDeps): http.Server {
     }
     if (url.pathname === "/api/cards") {
       const cards = deps.store.activeCards().map((r) => ({ id: r.id, title: r.title, reason: r.reason, explanation: r.explanation,
-        example: r.example, question: r.question, rubric: JSON.parse(r.rubric_json), modelAnswer: r.model_answer, sourcePath: r.source_path }));
+        example: r.example, question: r.question, rubric: JSON.parse(r.rubric_json), modelAnswer: r.model_answer, sourcePath: r.source_path,
+        knownCheck: !!deps.store.getKnownCheck(r.id) }));
       return sendJson(res, 200, { cards });
+    }
+    if (url.pathname === "/api/reviews/due") {
+      return sendJson(res, 200, { reviews: deps.store.dueReviews(new Date().toISOString()).map((row) => ({
+        cardId: row.card_id, title: row.title, question: row.question, rubric: JSON.parse(row.rubric_json), dueAt: row.due_at,
+      })) });
     }
     if (/^\/api\/answers\/\d+$/.test(url.pathname)) {
       const id = Number(url.pathname.split("/")[3]);
@@ -289,7 +296,8 @@ export function createServer(deps: ServerDeps): http.Server {
       const appeal = deps.store.getAppeal(id);
       return answer ? sendJson(res, 200, { answer: { id: answer.id, evaluationStatus: answer.evaluation_status,
         evaluation: answer.evaluation_json ? JSON.parse(answer.evaluation_json) : null, feedback: answer.feedback,
-        followUp: deps.store.getFollowUp(id), appeal: appeal ? { reason: appeal.reason, status: appeal.status,
+        followUp: deps.store.getFollowUp(id), knownCheck: deps.store.getKnownCheck(answer.card_id)?.status ?? null,
+        appeal: appeal ? { reason: appeal.reason, status: appeal.status,
           evaluation: appeal.evaluation_json ? JSON.parse(appeal.evaluation_json) : null } : null } }) : sendJson(res, 404, { error: "not_found" });
     }
     if (url.pathname.startsWith("/api/")) return sendJson(res, 404, { error: "not_found" });

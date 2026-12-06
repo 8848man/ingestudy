@@ -13,6 +13,7 @@ export interface Card {
   rubric: string[];
   modelAnswer: string;
   sourcePath: string;
+  knownCheck?: boolean;
 }
 
 export interface Evaluation { criteria: Array<{ criterion: string; status: string; evidence: string }> }
@@ -22,6 +23,7 @@ export interface AnswerState {
   evaluationStatus: string;
   evaluation: Evaluation | null;
   feedback: string | null;
+  knownCheck?: string | null;
   followUp?: { status: string; card_id: string | null; reason: string | null } | null;
   appeal?: { reason: string; status: string; evaluation: Evaluation | null } | null;
   /** 이 폰이 만든 답 구별 id(미전송 답변 중복 방지) */
