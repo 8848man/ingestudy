@@ -24,6 +24,10 @@ export interface AnswerState {
   feedback: string | null;
   followUp?: { status: string; card_id: string | null; reason: string | null } | null;
   appeal?: { reason: string; status: string; evaluation: Evaluation | null } | null;
+  /** 이 폰이 만든 답 구별 id(미전송 답변 중복 방지) */
+  clientId?: string;
+  /** PC에 아직 못 올리고 이 폰에 저장한 답(id는 -1) */
+  queued?: boolean;
 }
 
 export const FEEDBACK_CHOICES = ["어려움", "딱 좋음", "쉬움", "이미 앎", "도움 안 됨"] as const;
@@ -84,6 +88,7 @@ export function nextCardIndex(cards: ReadonlyArray<Pick<Card, "id">>, currentId:
 
 /** 후속 카드 생성 상태 → 화면 문구 */
 export function followUpMessage(status: string | undefined, reason: string | null | undefined): { title: string; detail: string } {
+  if (status === "queued") return { title: "피드백을 이 폰에 저장했어요.", detail: "PC에 연결되면 답과 피드백을 올리고, 그때 다음 카드 세트를 다시 만들어요. 그동안 저장된 다음 카드로 이어 갈 수 있어요." };
   if (status === "ready") return { title: "새 카드가 준비됐어요.", detail: "피드백을 반영해 다음 카드 세트를 다시 만들었어요." };
   if (status === "deferred") return { title: "다음 세트 생성을 미뤘어요.", detail: reason ?? "하루 호출 상한에 걸려 다음 배치로 미뤘어요." };
   if (status === "failed") return { title: "다음 세트를 만들지 못했어요.", detail: reason ?? "학습 작업자 호출에 실패했어요." };

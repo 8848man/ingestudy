@@ -1,5 +1,5 @@
 // Ingestudy 서비스 워커: 앱 화면(정적 파일)만 저장해 PC가 꺼져 있어도 화면이 열리게 한다.
-// API 응답(카드·답변)은 여기서 저장하지 않는다. 오프라인 카드 저장은 1단계 다음 과제.
+// API 응답(카드·답변)은 여기서 저장하지 않는다. 다음 카드와 미전송 답변은 화면(src/web/offline.ts)이 localStorage에 저장한다.
 // HTTPS(Tailscale) 또는 localhost에서만 동작한다.
 const CACHE = "ingestudy-shell-v2";
 const SHELL = ["/study", "/manifest.webmanifest", "/icon.svg"];

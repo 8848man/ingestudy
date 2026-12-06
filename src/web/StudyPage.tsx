@@ -8,6 +8,31 @@ import {
 import { useHealth } from "./useHealth.js";
 import { type PairStatus, UNAUTHORIZED_EVENT, apiFetch, fetchPairStatus } from "./api.js";
 import { PairScreen } from "./PairScreen.js";
+import {
+  type FlushResult, OFFLINE_CARD_LIMIT, OFFLINE_EVENT, clearOfflineCards, connectionLabel, flushOutbox, loadOutbox, newClientId,
+  offlineQueue, queueAnswer, queueFeedback, saveOfflineCards,
+} from "./offline.js";
+
+/** 미전송 답변을 올린 뒤 화면에 알리는 이벤트(detail: FlushResult) */
+const FLUSH_EVENT = "ingestudy:flushed";
+
+function notifyOffline(): void { window.dispatchEvent(new Event(OFFLINE_EVENT)); }
+
+function offlineCounts(): { cached: number; unsent: number } {
+  try { return { cached: offlineQueue(localStorage).length, unsent: loadOutbox(localStorage).length }; }
+  catch { return { cached: 0, unsent: 0 }; }
+}
+
+let flushing = false;
+/** 미전송 답변·피드백을 올린다. 동시에 두 번 돌지 않게 막는다. */
+async function flushNow(): Promise<void> {
+  if (flushing || loadOutbox(localStorage).length === 0) return;
+  flushing = true;
+  try {
+    const result = await flushOutbox(localStorage, (path, body) => apiFetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }));
+    window.dispatchEvent(new CustomEvent<FlushResult>(FLUSH_EVENT, { detail: result }));
+  } finally { flushing = false; notifyOffline(); }
+}
 
 type Tab = "today" | "settings";
 
@@ -16,17 +41,34 @@ export function StudyPage() {
   const [tab, setTab] = useState<Tab>("today");
   const [pair, setPair] = useState<PairStatus>("checking");
   const { connection } = useHealth();
+  const [counts, setCounts] = useState(offlineCounts);
   useEffect(() => {
     const check = () => { void fetchPairStatus().then(setPair); };
     check();
     // 쓰는 중에 PC에서 해제되면 연결 화면으로 돌아간다.
     window.addEventListener(UNAUTHORIZED_EVENT, check);
-    return () => window.removeEventListener(UNAUTHORIZED_EVENT, check);
+    const update = () => setCounts(offlineCounts());
+    window.addEventListener(OFFLINE_EVENT, update);
+    return () => { window.removeEventListener(UNAUTHORIZED_EVENT, check); window.removeEventListener(OFFLINE_EVENT, update); };
   }, []);
+  // 해제된 폰에는 카드를 남기지 않는다. 미전송 답변은 다시 연결하면 올릴 수 있게 둔다.
+  useEffect(() => { if (pair === "revoked") { clearOfflineCards(localStorage); notifyOffline(); } }, [pair]);
+  // 오프라인으로 열었다가 PC가 다시 닿으면 연결 상태를 다시 확인한다.
+  useEffect(() => { if (connection === "online" && pair === "offline") void fetchPairStatus().then(setPair); }, [connection, pair]);
   const paired = pair === "local" || pair === "approved";
+  // 연결되면 미전송 답변을 올리고, 남아 있으면 15초마다 다시 시도한다.
+  useEffect(() => {
+    if (!paired || connection !== "online" || counts.unsent === 0) return;
+    void flushNow();
+    const timer = setInterval(() => void flushNow(), 15_000);
+    return () => clearInterval(timer);
+  }, [paired, connection, counts.unsent]);
+  // PC에 닿지 않아도 저장된 카드나 미전송 답변이 있으면 학습 화면을 그대로 쓴다.
+  const offlineStudy = pair === "offline" && (counts.cached > 0 || counts.unsent > 0);
+  const online = connection === "online" && pair !== "offline";
   const statusLabel = pair === "checking" ? "연결 확인 중" : !paired && pair !== "offline" ? "PC 연결 전"
-    : connection === "online" ? "PC 연결됨" : connection === "offline" || pair === "offline" ? "PC 연결 끊김" : "연결 확인 중";
-  const dotClass = statusLabel === "PC 연결됨" ? "" : statusLabel === "PC 연결 끊김" ? "off" : "wait";
+    : online || connection === "offline" || pair === "offline" ? connectionLabel(online, counts.cached, counts.unsent) : "연결 확인 중";
+  const dotClass = online ? (counts.unsent > 0 ? "wait" : "") : pair === "offline" || connection === "offline" ? "off" : "wait";
   return <div className="study-layout">
     <div className="device">
       <header className="topbar">
@@ -35,11 +77,11 @@ export function StudyPage() {
       </header>
       <main className="study-main">
         {pair === "checking" ? <div className="row" style={{ justifyContent: "flex-start" }}><span className="spinner" aria-hidden="true" /><span className="subtle">PC 연결 확인 중…</span></div>
-          : pair === "offline" ? <Offline onRetry={() => { setPair("checking"); void fetchPairStatus().then(setPair); }} />
-          : !paired ? <PairScreen status={pair} onStatus={setPair} />
+          : pair === "offline" && !offlineStudy ? <Offline onRetry={() => { setPair("checking"); void fetchPairStatus().then(setPair); }} />
+          : !paired && !offlineStudy ? <PairScreen status={pair} onStatus={setPair} />
           : tab === "today" ? <TodayTab /> : <SettingsTab />}
       </main>
-      {paired && <nav className="tabbar" aria-label="하단 메뉴">
+      {(paired || offlineStudy) && <nav className="tabbar" aria-label="하단 메뉴">
         <button type="button" className={tab === "today" ? "active" : ""} aria-current={tab === "today" ? "page" : undefined} onClick={() => setTab("today")}><span className="icon">⌂</span>오늘</button>
         <button type="button" disabled title="1단계 예정"><span className="icon">↻</span>복습<small>준비 중</small></button>
         <button type="button" disabled title="1단계 예정"><span className="icon">◷</span>기록<small>준비 중</small></button>
@@ -54,7 +96,7 @@ function Offline({ onRetry }: { onRetry: () => void }) {
     <p className="eyebrow">PC 연결</p>
     <h2>PC에 연결되지 않아요.</h2>
     <p className="lead">PC에서 Ingestudy가 켜져 있는지, 폰이 PC와 같은 와이파이에 있는지 확인해 주세요.</p>
-    <p className="subtle">PC가 꺼져 있을 때 저장된 카드로 학습하기는 다음 작업(오프라인 카드 저장)에서 붙어요.</p>
+    <p className="subtle">이 폰에 저장된 카드가 없어요. PC에 한 번 연결해 카드를 받으면 다음 카드 {OFFLINE_CARD_LIMIT}장까지 저장돼 연결이 끊겨도 학습할 수 있어요.</p>
     <div className="actions"><button type="button" className="btn primary full" onClick={onRetry}>다시 연결</button></div>
   </>;
 }
@@ -86,17 +128,36 @@ function TodayTab() {
   const [appealReason, setAppealReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  /** PC에 닿지 않아 이 폰에 저장된 카드로 학습하는 중 */
+  const [offline, setOffline] = useState(false);
   const card = cards[selected];
   const phase = studyPhase({ loaded, cardCount: cards.length, questionOpen, submitted: submitted !== null, feedbackOpen, feedbackSent: submitted?.feedback ?? null });
 
   useEffect(() => {
-    apiFetch("/api/cards").then((r) => r.json()).then((data: { cards: Card[] }) => { setCards(data.cards); setLoaded(true); })
-      .catch(() => { setError("카드를 불러오지 못했습니다. PC 서버가 켜져 있는지 확인하세요."); setLoaded(true); });
+    void loadCards().then((result) => {
+      setCards(result.cards); setOffline(result.offline); setLoaded(true);
+      if (result.offline && result.cards.length === 0) setError("카드를 불러오지 못했습니다. PC 서버가 켜져 있는지 확인하세요.");
+    });
+  }, []);
+  // 미전송 답을 올렸으면 서버 답변 id로 바꿔 AI 평가를 이어 받는다.
+  useEffect(() => {
+    const onFlushed = (event: Event) => {
+      const { uploaded, stopped } = (event as CustomEvent<FlushResult>).detail;
+      if (!stopped) setOffline(false);
+      setSubmitted((current) => {
+        const id = current?.clientId ? uploaded[current.clientId] : undefined;
+        if (!current || id === undefined) return current;
+        const followUp = current.followUp?.status === "queued" ? null : current.followUp;
+        return { ...current, id, evaluationStatus: "pending", followUp, queued: false };
+      });
+    };
+    window.addEventListener(FLUSH_EVENT, onFlushed);
+    return () => window.removeEventListener(FLUSH_EVENT, onFlushed);
   }, []);
   useEffect(() => {
-    if (!submitted || (submitted.evaluationStatus !== "pending" && submitted.followUp?.status !== "pending" && submitted.appeal?.status !== "pending")) return;
+    if (!submitted || submitted.queued || (submitted.evaluationStatus !== "pending" && submitted.followUp?.status !== "pending" && submitted.appeal?.status !== "pending")) return;
     const timer = setInterval(() => {
-      apiFetch(`/api/answers/${submitted.id}`).then((r) => r.json()).then((data: { answer: AnswerState }) => setSubmitted(data.answer))
+      apiFetch(`/api/answers/${submitted.id}`).then((r) => r.json()).then((data: { answer: AnswerState }) => setSubmitted({ ...data.answer, clientId: submitted.clientId }))
         .catch(() => setError("평가 상태를 불러오지 못했습니다."));
     }, 2000);
     return () => clearInterval(timer);
@@ -109,41 +170,60 @@ function TodayTab() {
   function selectCard(index: number) { setSelected(index); resetCardState(); window.scrollTo(0, 0); }
 
   async function refreshCards(pick: (list: Card[]) => number) {
-    try {
-      const data = await (await apiFetch("/api/cards")).json() as { cards: Card[] };
-      setCards(data.cards);
-      setSelected(Math.max(0, Math.min(pick(data.cards), data.cards.length - 1)));
-      resetCardState();
-      window.scrollTo(0, 0);
-    } catch { setError("카드를 불러오지 못했습니다."); }
+    const result = await loadCards();
+    setCards(result.cards); setOffline(result.offline);
+    setSelected(Math.max(0, Math.min(pick(result.cards), result.cards.length - 1)));
+    resetCardState();
+    window.scrollTo(0, 0);
   }
 
   async function submitAnswer() {
     if (!card || !answer.trim() || busy) return;
     setBusy(true);
-    try {
-      const res = await apiFetch("/api/answers", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cardId: card.id, answer }) });
-      if (!res.ok) { setError("답안 저장에 실패했습니다. 쓴 답은 그대로 남아 있어요."); return; }
-      const data = await res.json() as { id: number };
-      setSubmitted({ id: data.id, evaluationStatus: "pending", evaluation: null, feedback: null });
+    const clientId = newClientId();
+    const queue = () => {
+      // PC에 닿지 않으면 이 폰에 저장하고, 기준표·모범 답안 자기 확인은 그대로 이어 간다.
+      queueAnswer(localStorage, { clientId, cardId: card.id, answer: answer.trim(), createdAt: new Date().toISOString() });
+      notifyOffline();
+      setSubmitted({ id: -1, clientId, queued: true, evaluationStatus: "pending", evaluation: null, feedback: null });
       setError("");
       window.scrollTo(0, 0);
-    } catch { setError("PC 서버에 연결하지 못했습니다. 쓴 답은 그대로 남아 있어요."); }
+    };
+    try {
+      if (offline) { queue(); return; }
+      const res = await apiFetch("/api/answers", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cardId: card.id, answer, clientId }) });
+      if (!res.ok) { setError("답안 저장에 실패했습니다. 쓴 답은 그대로 남아 있어요."); return; }
+      const data = await res.json() as { id: number };
+      setSubmitted({ id: data.id, clientId, evaluationStatus: "pending", evaluation: null, feedback: null });
+      setError("");
+      window.scrollTo(0, 0);
+    } catch { queue(); }
     finally { setBusy(false); }
   }
   async function sendFeedback() {
-    if (!submitted || !pendingFeedback || busy) return;
+    if (!card || !submitted || !pendingFeedback || busy) return;
     if (pendingFeedback === "도움 안 됨" && !feedbackReason) return;
     setBusy(true);
+    const feedback = { feedback: pendingFeedback, note, ...(pendingFeedback === "도움 안 됨" ? { reason: feedbackReason } : {}) };
+    const queue = async () => {
+      // 답과 함께 피드백도 저장해 두고, 연결되면 차례로 올린다.
+      queueFeedback(localStorage, { clientId: submitted.clientId ?? newClientId(), cardId: card.id, answerId: submitted.queued ? undefined : submitted.id }, feedback);
+      notifyOffline();
+      setOffline(true);
+      if (pendingFeedback === "딱 좋음") { await refreshCards(() => 0); return; }
+      setSubmitted({ ...submitted, queued: true, feedback: pendingFeedback, followUp: { status: "queued", card_id: null, reason: null } });
+      setError("");
+      window.scrollTo(0, 0);
+    };
     try {
-      const res = await apiFetch(`/api/answers/${submitted.id}/feedback`, { method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ feedback: pendingFeedback, note, ...(pendingFeedback === "도움 안 됨" ? { reason: feedbackReason } : {}) }) });
+      if (submitted.queued || offline) { await queue(); return; }
+      const res = await apiFetch(`/api/answers/${submitted.id}/feedback`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(feedback) });
       if (!res.ok) { setError("피드백 저장에 실패했습니다."); return; }
       if (pendingFeedback === "딱 좋음") { await refreshCards(() => 0); return; }
       const data = await (await apiFetch(`/api/answers/${submitted.id}`)).json() as { answer: AnswerState };
-      setSubmitted(data.answer);
+      setSubmitted({ ...data.answer, clientId: submitted.clientId });
       window.scrollTo(0, 0);
-    } catch { setError("PC 서버에 연결하지 못했습니다."); }
+    } catch { await queue(); }
     finally { setBusy(false); }
   }
   async function sendAppeal() {
@@ -163,15 +243,27 @@ function TodayTab() {
       const res = await apiFetch(`/api/answers/${submitted.id}/${kind}/retry`, { method: "POST" });
       if (!res.ok) { setError("재시도를 시작하지 못했습니다. PC 연결과 학습 작업자 설정을 확인하세요."); return; }
       const data = await (await apiFetch(`/api/answers/${submitted.id}`)).json() as { answer: AnswerState };
-      setSubmitted(data.answer);
+      setSubmitted({ ...data.answer, clientId: submitted.clientId });
       setError("");
     } catch { setError("PC 서버에 연결하지 못했습니다."); }
     finally { setBusy(false); }
   }
 
+  const offlineBox = offline ? <div className="panel soft" role="status" style={{ marginBottom: 14 }}>
+    <div className="label">오프라인 학습</div>
+    <p className="subtle" style={{ margin: 0 }}>PC에 닿지 않아 이 폰에 저장된 카드로 학습해요. 쓴 답과 피드백은 이 폰에 저장했다가 PC에 연결되면 올려요.</p>
+  </div> : null;
   const errorBox = error ? <div className="panel alert" role="alert" style={{ marginBottom: 14 }}>{error}</div> : null;
 
   if (phase === "loading") return <div className="row" style={{ justifyContent: "flex-start" }}><span className="spinner" aria-hidden="true" /><span className="subtle">카드를 불러오는 중…</span></div>;
+
+  if (phase === "empty" && offline) return <>
+    {errorBox}
+    <p className="eyebrow">오늘 · 오프라인</p>
+    <h2>저장된 카드를 모두 학습했어요.</h2>
+    <p className="lead">PC에 연결되면 쓴 답과 피드백을 올리고 다음 카드를 받아 와요.</p>
+    <div className="actions"><button type="button" className="btn primary full" disabled={busy} onClick={() => void refreshCards(() => 0)}>다시 연결해 카드 받기</button></div>
+  </>;
 
   if (phase === "empty") return <>
     {errorBox}
@@ -202,7 +294,9 @@ function TodayTab() {
       </> : <>
         <h2>{message.title}</h2>
         <p className="lead">{message.detail}</p>
-        {status === "ready"
+        {status === "queued"
+          ? <div className="actions"><button type="button" className="btn primary full" onClick={() => void refreshCards((list) => nextCardIndex(list, currentId))}>저장된 다음 카드로 →</button></div>
+          : status === "ready"
           ? <div className="actions"><button type="button" className="btn primary full" onClick={() => void refreshCards((list) => Math.max(0, list.findIndex((item) => item.id === submitted.followUp?.card_id)))}>새 카드로 이어 가기 →</button></div>
           : <div className="actions"><button type="button" className="btn primary full" disabled={busy} onClick={() => void retry("follow-up")}>다음 세트 다시 만들기</button>
             <button type="button" className="btn full" onClick={() => void refreshCards((list) => nextCardIndex(list, currentId))}>대기열의 다음 카드로 →</button></div>}
@@ -214,6 +308,7 @@ function TodayTab() {
 
   if (phase === "card") return <>
     {errorBox}
+    {offlineBox}
     <Steps phase={phase} />
     <h2>{card.title}</h2>
     <div className="pills"><span className="pill">약 5분</span><span className="pill gray">대기열 {selected + 1} / {cards.length}</span></div>
@@ -237,6 +332,7 @@ function TodayTab() {
 
   if (phase === "question") return <>
     {errorBox}
+    {offlineBox}
     <Steps phase={phase} />
     <h2>내 프로젝트 상황에 적용해 보세요.</h2>
     <p className="lead" style={{ color: "var(--ink)", fontSize: 15 }}>{card.question}</p>
@@ -262,7 +358,8 @@ function TodayTab() {
     <div className="panel"><div className="label">모범 답안</div><p className="copy">{card.modelAnswer}</p></div>
     <div className={`panel ${submitted.evaluationStatus === "done" ? "" : "warm"}`} aria-live="polite">
       <div className="label">AI 평가 (비동기)</div>
-      {submitted.evaluationStatus === "pending" ? <div className="row" style={{ justifyContent: "flex-start" }}><span className="spinner" aria-hidden="true" /><span className="subtle">AI 평가 중 · 기다리지 않고 진행해도 돼요</span></div>
+      {submitted.queued ? <p className="subtle" style={{ margin: 0 }}>PC에 연결되지 않아 답을 이 폰에 저장했어요. 연결되면 올리고 AI 평가를 받아요. 위의 기준표와 모범 답안으로 먼저 확인하세요.</p>
+        : submitted.evaluationStatus === "pending" ? <div className="row" style={{ justifyContent: "flex-start" }}><span className="spinner" aria-hidden="true" /><span className="subtle">AI 평가 중 · 기다리지 않고 진행해도 돼요</span></div>
         : submitted.evaluationStatus === "failed" ? <p className="subtle" style={{ margin: 0 }}>평가에 실패했어요. 위의 기준표와 모범 답안으로 확인하세요.</p>
         : <EvaluationList evaluation={submitted.evaluation} />}
       {submitted.evaluationStatus === "done" && <Appeal submitted={submitted} open={appealOpen} setOpen={setAppealOpen} reason={appealReason} setReason={setAppealReason} onSend={() => void sendAppeal()} onRetry={() => void retry("appeal")} busy={busy} />}
@@ -278,7 +375,7 @@ function TodayTab() {
       <h2>오늘 카드는 어땠나요?</h2>
       <p className="lead">이 선택이 다음 카드를 바꿉니다. “딱 좋음”이 아니면 다음 카드 세트를 다시 만들어요.</p>
       <div className="panel"><div className="label">오늘의 카드</div><div className="value">{card.title}</div>
-        <p className="subtle" style={{ margin: "4px 0 0" }}>AI 평가 {submitted.evaluationStatus === "pending" ? "진행 중" : submitted.evaluationStatus === "failed" ? "실패" : summary ?? "완료"}</p></div>
+        <p className="subtle" style={{ margin: "4px 0 0" }}>AI 평가 {submitted.queued ? "연결 뒤 받음" : submitted.evaluationStatus === "pending" ? "진행 중" : submitted.evaluationStatus === "failed" ? "실패" : summary ?? "완료"}</p></div>
       <div className="field">
         <label htmlFor="note">선택 메모</label>
         <input id="note" value={note} maxLength={1000} placeholder="예: 예시가 내 상황과 달랐다" onChange={(e) => setNote(e.target.value)} />
@@ -340,6 +437,12 @@ interface PublicSettings { vaultPath?: string | null; vaultConnected?: boolean; 
 function SettingsTab() {
   const [settings, setSettings] = useState<PublicSettings | null>(null);
   const [error, setError] = useState("");
+  const [counts, setCounts] = useState(offlineCounts);
+  useEffect(() => {
+    const update = () => setCounts(offlineCounts());
+    window.addEventListener(OFFLINE_EVENT, update);
+    return () => window.removeEventListener(OFFLINE_EVENT, update);
+  }, []);
   useEffect(() => {
     apiFetch("/api/settings").then((r) => r.json()).then((body: { settings: PublicSettings }) => setSettings(body.settings))
       .catch(() => setError("설정을 불러오지 못했습니다."));
@@ -356,8 +459,31 @@ function SettingsTab() {
       <div className="info-row"><span>미리 만들 카드 수</span><strong>{settings.prefetchCards}장</strong></div>
     </div>}
     <div className="panel soft" style={{ marginTop: 12 }}>
+      <div className="label">오프라인 저장</div>
+      <p className="subtle" style={{ margin: 0 }}>다음 카드 {OFFLINE_CARD_LIMIT}장과 PC에 아직 못 올린 답을 이 폰(이 주소·이 브라우저)에 저장해요. 지금 저장된 카드 {counts.cached}장 · 미전송 답변 {counts.unsent}개.</p>
+    </div>
+    <div className="panel soft" style={{ marginTop: 12 }}>
       <div className="label">준비 중 (1단계)</div>
-      <p className="subtle" style={{ margin: 0 }}>하루 학습량·알림 시간, 오프라인 저장 카드는 1단계에서 붙어요. 이 폰의 연결 해제는 PC 관제 화면 → 기기에서 해요.</p>
+      <p className="subtle" style={{ margin: 0 }}>하루 학습량·알림 시간은 1단계에서 붙어요. 이 폰의 연결 해제는 PC 관제 화면 → 기기에서 해요.</p>
     </div>
   </>;
+}
+
+/**
+ * 카드 대기열을 PC에서 받아 이 폰에 저장한다. PC에 닿지 않으면 저장된 카드 가운데 아직 답하지 않은 것을 쓴다.
+ * PC에서 받은 대기열에서도 미전송 답이 있는 카드는 빼서, 오프라인에서 답한 카드를 다시 보이지 않게 한다.
+ */
+async function loadCards(): Promise<{ cards: Card[]; offline: boolean }> {
+  try {
+    const res = await apiFetch("/api/cards");
+    if (!res.ok) throw new Error(`status ${res.status}`);
+    const data = await res.json() as { cards: Card[] };
+    const answered = new Set(loadOutbox(localStorage).map((item) => item.cardId));
+    const cards = data.cards.filter((card) => !answered.has(card.id));
+    saveOfflineCards(localStorage, cards);
+    notifyOffline();
+    return { cards, offline: false };
+  } catch {
+    return { cards: offlineQueue(localStorage), offline: true };
+  }
 }

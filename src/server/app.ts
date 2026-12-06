@@ -178,13 +178,23 @@ export function createServer(deps: ServerDeps): http.Server {
     if (req.method === "POST" && url.pathname === "/api/answers") {
       try {
         const body = await readJson(req);
-        if (typeof body.cardId !== "string" || typeof body.answer !== "string" || !body.answer.trim() || body.answer.length > 4000 || !deps.store.activeCards().some((card) => card.id === body.cardId)) {
+        // clientId: 폰이 오프라인에서 쓴 답(미전송 답변). 그사이 대기열이 바뀌었을 수 있어 카드가 있기만 하면 받고, 같은 id는 한 번만 저장한다.
+        const clientId = body.clientId;
+        if (clientId !== undefined && (typeof clientId !== "string" || !/^[A-Za-z0-9-]{8,64}$/.test(clientId))) return sendJson(res, 400, { error: "invalid_answer" });
+        // 이미 받은 답이면 내용과 상관없이 처음 id를 돌려준다(응답만 놓쳐 다시 보낸 경우).
+        const known = clientId === undefined ? undefined : deps.store.answerIdForClient(clientId);
+        if (known !== undefined) return sendJson(res, 200, { id: known, duplicate: true });
+        if (typeof body.cardId !== "string" || typeof body.answer !== "string" || !body.answer.trim() || body.answer.length > 4000
+          || (clientId === undefined ? !deps.store.activeCards().some((card) => card.id === body.cardId) : !deps.store.getCard(body.cardId))) {
           return sendJson(res, 400, { error: "invalid_answer" });
         }
-        const id = deps.store.saveAnswer(body.cardId, body.answer.trim(), new Date().toISOString());
+        const now = new Date().toISOString();
+        const saved = clientId === undefined ? { id: deps.store.saveAnswer(body.cardId, body.answer.trim(), now), created: true }
+          : deps.store.saveClientAnswer(clientId, body.cardId, body.answer.trim(), now);
+        if (!saved.created) return sendJson(res, 200, { id: saved.id, duplicate: true });
         const worker = deps.getWorker?.() ?? deps.worker;
-        if (worker) void evaluateAnswer(deps.store, worker, id);
-        return sendJson(res, 202, { id });
+        if (worker) void evaluateAnswer(deps.store, worker, saved.id);
+        return sendJson(res, 202, { id: saved.id });
       } catch { return sendJson(res, 400, { error: "invalid_json" }); }
     }
     if (req.method === "POST" && /^\/api\/answers\/\d+\/feedback$/.test(url.pathname)) {
