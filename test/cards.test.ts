@@ -4,7 +4,8 @@ import { Store } from "../src/core/db/store.js";
 import { ingestIncidents } from "../src/core/pipeline.js";
 import { FsVaultReader } from "../src/core/vault/reader.js";
 import { LearningWorker } from "../src/core/ai/worker.js";
-import { generateCards, generateFollowUp, parseCard, parseCardSet } from "../src/core/ai/cards.js";
+import { evaluateAnswer, generateCards, generateFollowUp, parseCard, parseCardSet } from "../src/core/ai/cards.js";
+import { REVIEW_INTERVAL_DAYS } from "../src/core/reviewSchedule.js";
 import type { AiRunner } from "../src/core/ai/runner.js";
 import { createServer } from "../src/server/app.js";
 import { copyFixtureVault } from "./helpers.js";
@@ -37,6 +38,44 @@ it("카드 두 장을 한 번 호출해 만들고 불완전한 응답은 저장�
 });
 
 describe("카드와 평가", () => {
+  it.each([true, false])("이미 앎 확인 문제 판정이 %s일 때 학습 상태와 복습 일정을 연결한다", async (passes) => {
+    const fixture = copyFixtureVault();
+    const store = new Store();
+    try {
+      await ingestIncidents(new FsVaultReader(fixture.root), store);
+      const incident = store.activeIncidents()[0]!;
+      const now = new Date().toISOString();
+      store.saveCard({ id: "original", incident_id: incident.id, title: draft.title, reason: draft.reason,
+        explanation: draft.explanation, example: draft.example, question: draft.question,
+        rubric_json: JSON.stringify(draft.rubric), model_answer: draft.modelAnswer, source_path: incident.source_path }, now);
+      const originalAnswer = store.saveAnswer("original", "합성 답", now);
+      store.createFeedback(originalAnswer, "이미 앎", null, true, null);
+      const runner: AiRunner = { name: "fake-cli", async run(req) {
+        return { ok: true, tool: "fake-cli", durationMs: 1, output: req.kind === "generate_set"
+          ? JSON.stringify({ ...draft, title: "합성 확인 문제" })
+          : JSON.stringify({ criteria: draft.rubric.map((criterion) => ({ criterion, status: passes ? "충족" : "부분", evidence: "합성 근거" })) }) };
+      } };
+      const worker = new LearningWorker(store, runner, 10);
+      await generateFollowUp(store, worker, originalAnswer);
+      const checkCard = store.activeCards()[0]!;
+      expect(store.getKnownCheck(checkCard.id)?.status).toBe("pending");
+      expect(store.activeCards().some((card) => card.id === "original")).toBe(false);
+      const checkAnswer = store.saveAnswer(checkCard.id, "합성 확인 답", now);
+      await evaluateAnswer(store, worker, checkAnswer);
+      expect(store.getKnownCheck(checkCard.id)?.status).toBe(passes ? "passed" : "failed");
+      expect(store.activeCards().some((card) => card.id === "original")).toBe(!passes);
+      const schedule = store.getReviewSchedule("original");
+      expect(!!schedule).toBe(passes);
+      if (schedule) {
+        expect(REVIEW_INTERVAL_DAYS[schedule.interval_index]).toBe(3);
+        expect(schedule.last_answer_id).toBe(checkAnswer);
+        expect(new Date(schedule.due_at).getTime() - Date.now()).toBeGreaterThan(2 * 86_400_000);
+        expect(store.dueReviews(new Date().toISOString())).toHaveLength(0);
+        expect(store.dueReviews(schedule.due_at).map((review) => review.card_id)).toEqual(["original"]);
+      }
+    } finally { store.close(); fixture.cleanup(); }
+  });
+
   it("필수 필드와 2~4개 평가 기준을 검증한다", () => {
     expect(parseCard(JSON.stringify(draft))).toEqual(draft);
     expect(() => parseCard(JSON.stringify({ ...draft, rubric: ["하나"] }))).toThrow();

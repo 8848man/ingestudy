@@ -2,6 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import type { IncidentDraft } from "../incident/types.js";
 import type { AiJobKind, AiJobTrigger, AiRunResult } from "../ai/runner.js";
 import type { IncidentCategory } from "../incident/types.js";
+import { KNOWN_CHECK_FIRST_INTERVAL_INDEX, reviewDueAt } from "../reviewSchedule.js";
 
 /**
  * 로컬 SQLite 저장소 (명세 11장의 일부: Source·Incident).
@@ -183,6 +184,18 @@ CREATE TABLE IF NOT EXISTS evaluation_appeal (
 CREATE TABLE IF NOT EXISTS answer_client (
   client_id TEXT PRIMARY KEY,
   answer_id INTEGER NOT NULL UNIQUE REFERENCES answer(id)
+);
+CREATE TABLE IF NOT EXISTS known_check (
+  check_card_id TEXT PRIMARY KEY REFERENCES card(id),
+  original_card_id TEXT NOT NULL REFERENCES card(id),
+  status TEXT NOT NULL DEFAULT 'pending',
+  answer_id INTEGER REFERENCES answer(id)
+);
+CREATE TABLE IF NOT EXISTS review_schedule (
+  card_id TEXT PRIMARY KEY REFERENCES card(id),
+  interval_index INTEGER NOT NULL,
+  due_at TEXT NOT NULL,
+  last_answer_id INTEGER NOT NULL REFERENCES answer(id)
 );
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `;
@@ -366,13 +379,13 @@ export class Store {
   }
 
   /** 완료한 카드까지 보존하고, 피드백이 바뀐 지점 뒤의 대기 카드만 교체한다. */
-  replaceQueueAfter(cardId: string, cards: Array<Omit<CardRow, "created_at"> >, batchId: string, now: string): void {
+  replaceQueueAfter(cardId: string, cards: Array<Omit<CardRow, "created_at"> >, batchId: string, now: string, knownCheck = false): void {
     this.db.exec("BEGIN IMMEDIATE");
     try {
       const row = this.db.prepare("SELECT position FROM card_queue WHERE card_id = ? AND status = 'pending'").get(cardId) as { position: number } | undefined;
       if (!row) throw new Error("대기열에서 현재 카드를 찾을 수 없습니다.");
       this.db.prepare("UPDATE card_queue SET status = 'discarded' WHERE position > ? AND status = 'pending'").run(row.position);
-      this.db.prepare("UPDATE card_queue SET status = 'studied' WHERE card_id = ?").run(cardId);
+      this.db.prepare("UPDATE card_queue SET status = ? WHERE card_id = ?").run(knownCheck ? "checking" : "studied", cardId);
       let position = (this.db.prepare("SELECT COALESCE(max(position), 0) AS position FROM card_queue").get() as { position: number }).position;
       for (const card of cards) {
         this.db.prepare(`INSERT INTO card (id, incident_id, title, reason, explanation, example, question, rubric_json, model_answer, source_path, created_at)
@@ -380,12 +393,52 @@ export class Store {
           card.example, card.question, card.rubric_json, card.model_answer, card.source_path, now);
         this.db.prepare("INSERT INTO card_queue (card_id, position, batch_id) VALUES (?, ?, ?)").run(card.id, ++position, batchId);
       }
+      if (knownCheck && cards[0]) this.db.prepare("INSERT INTO known_check (check_card_id, original_card_id) VALUES (?, ?)").run(cards[0].id, cardId);
       this.db.exec("COMMIT");
     } catch (error) { this.db.exec("ROLLBACK"); throw error; }
   }
 
   completeQueueCard(cardId: string): void {
     this.db.prepare("UPDATE card_queue SET status = 'studied' WHERE card_id = ? AND status = 'pending'").run(cardId);
+  }
+
+  getKnownCheck(cardId: string): { status: string; original_card_id: string } | undefined {
+    return this.db.prepare("SELECT status, original_card_id FROM known_check WHERE check_card_id = ?")
+      .get(cardId) as { status: string; original_card_id: string } | undefined;
+  }
+
+  getReviewSchedule(cardId: string): { interval_index: number; due_at: string; last_answer_id: number } | undefined {
+    return this.db.prepare("SELECT interval_index, due_at, last_answer_id FROM review_schedule WHERE card_id = ?")
+      .get(cardId) as { interval_index: number; due_at: string; last_answer_id: number } | undefined;
+  }
+
+  dueReviews(now: string): Array<{ card_id: string; title: string; question: string; rubric_json: string; due_at: string }> {
+    return this.db.prepare(`SELECT schedule.card_id, card.title, card.question, card.rubric_json, schedule.due_at
+      FROM review_schedule schedule JOIN card ON card.id = schedule.card_id
+      JOIN incident ON incident.id = card.incident_id
+      WHERE schedule.due_at <= ? AND incident.superseded_at IS NULL
+      ORDER BY schedule.due_at`).all(now) as unknown as Array<{ card_id: string; title: string; question: string; rubric_json: string; due_at: string }>;
+  }
+
+  finishKnownCheck(answerId: number, passed: boolean, now: string): void {
+    const answer = this.getAnswer(answerId);
+    if (!answer) return;
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const check = this.getKnownCheck(answer.card_id);
+      if (!check || check.status !== "pending") { this.db.exec("COMMIT"); return; }
+      this.db.prepare("UPDATE known_check SET status = ?, answer_id = ? WHERE check_card_id = ?")
+        .run(passed ? "passed" : "failed", answerId, answer.card_id);
+      this.db.prepare("UPDATE card_queue SET status = ? WHERE card_id = ? AND status = 'checking'")
+        .run(passed ? "studied" : "pending", check.original_card_id);
+      this.db.prepare("UPDATE card_queue SET status = ? WHERE card_id = ? AND status = 'pending'")
+        .run(passed ? "studied" : "discarded", answer.card_id);
+      if (passed) this.db.prepare(`INSERT INTO review_schedule (card_id, interval_index, due_at, last_answer_id)
+        VALUES (?, ?, ?, ?) ON CONFLICT(card_id) DO UPDATE SET interval_index = excluded.interval_index,
+        due_at = excluded.due_at, last_answer_id = excluded.last_answer_id`)
+        .run(check.original_card_id, KNOWN_CHECK_FIRST_INTERVAL_INDEX, reviewDueAt(now, KNOWN_CHECK_FIRST_INTERVAL_INDEX), answerId);
+      this.db.exec("COMMIT");
+    } catch (error) { this.db.exec("ROLLBACK"); throw error; }
   }
 
   getCard(id: string): CardRow | undefined {

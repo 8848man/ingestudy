@@ -334,7 +334,7 @@ function TodayTab() {
     {errorBox}
     {offlineBox}
     <Steps phase={phase} />
-    <h2>내 프로젝트 상황에 적용해 보세요.</h2>
+    <h2>{card.knownCheck ? "이미 아는 개념인지 확인해 보세요." : "내 프로젝트 상황에 적용해 보세요."}</h2>
     <p className="lead" style={{ color: "var(--ink)", fontSize: 15 }}>{card.question}</p>
     <div className="field">
       <label htmlFor="answer">내 답 (짧게)</label>
@@ -364,7 +364,12 @@ function TodayTab() {
         : <EvaluationList evaluation={submitted.evaluation} />}
       {submitted.evaluationStatus === "done" && <Appeal submitted={submitted} open={appealOpen} setOpen={setAppealOpen} reason={appealReason} setReason={setAppealReason} onSend={() => void sendAppeal()} onRetry={() => void retry("appeal")} busy={busy} />}
     </div>
-    <div className="actions"><button type="button" className="btn primary full" onClick={() => { setFeedbackOpen(true); window.scrollTo(0, 0); }}>피드백 남기기 →</button></div>
+    {card.knownCheck ? <>
+      {submitted.knownCheck === "passed" && <div className="panel soft" role="status">확인 문제를 통과했어요. 이 개념은 학습함으로 기록하고 3일 뒤 복습하도록 예약했어요.</div>}
+      {submitted.knownCheck === "failed" && <div className="panel warm" role="status">확인 문제를 통과하지 못했어요. 원래 카드를 다시 학습할 수 있어요.</div>}
+      {submitted.evaluationStatus === "failed" && <div className="panel warm" role="status">평가를 마치지 못해 학습함으로 기록하지 않았어요. 다시 답해 주세요.</div>}
+      {submitted.evaluationStatus !== "pending" && <div className="actions"><button type="button" className="btn primary full" onClick={() => void refreshCards(() => 0)}>대기열로 돌아가기 →</button></div>}
+    </> : <div className="actions"><button type="button" className="btn primary full" onClick={() => { setFeedbackOpen(true); window.scrollTo(0, 0); }}>피드백 남기기 →</button></div>}
   </>;
 
   if (phase === "feedback" && submitted) {

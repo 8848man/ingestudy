@@ -106,7 +106,11 @@ export async function evaluateAnswer(store: Store, worker: LearningWorker, answe
   const prompt = `서술형 답을 평가 기준표 그대로 평가하세요. JSON 객체만 출력하세요: {"criteria":[{"criterion":"기준표 문장 그대로","status":"충족|부분|미충족","evidence":"답안의 구체적 근거"}]}. 항목 순서와 문장을 유지하고 답에 없는 내용을 충족으로 판단하지 마세요.\n문제: ${card.question}\n기준표: ${JSON.stringify(rubric)}\n모범 답안: ${card.model_answer}\n사용자 답안: ${answer.answer.slice(0, 4000)}`;
   const result = await worker.run({ kind: "evaluate", trigger: "feedback", prompt });
   try {
-    store.setEvaluation(answerId, result.ok && result.output ? JSON.stringify(parseEvaluation(result.output, rubric)) : null);
+    const evaluation = result.ok && result.output ? parseEvaluation(result.output, rubric) : null;
+    store.setEvaluation(answerId, evaluation ? JSON.stringify(evaluation) : null);
+    if (evaluation && store.getKnownCheck(answer.card_id)) {
+      store.finishKnownCheck(answerId, evaluation.criteria.every((item) => item.status === "충족"), new Date().toISOString());
+    }
   } catch { store.setEvaluation(answerId, null); }
 }
 
@@ -135,7 +139,7 @@ export async function generateFollowUp(store: Store, worker: LearningWorker, ans
       example: draft.example, question: draft.question, rubric_json: JSON.stringify(draft.rubric),
       model_answer: draft.modelAnswer, source_path: card.source_path,
     }));
-    store.replaceQueueAfter(card.id, cards, `feedback:${answerId}`, new Date().toISOString());
+    store.replaceQueueAfter(card.id, cards, `feedback:${answerId}`, new Date().toISOString(), feedback === "이미 앎");
     store.finishFollowUp(answerId, "ready", cards[0]!.id, null);
   } catch {
     store.finishFollowUp(answerId, "failed", null, "후속 카드 형식이 올바르지 않습니다.");
