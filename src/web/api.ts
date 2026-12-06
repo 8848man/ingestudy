@@ -45,3 +45,15 @@ export function defaultDeviceName(userAgent: string): string {
   if (/Android/.test(userAgent)) return "Android 폰";
   return "내 폰";
 }
+
+/**
+ * PC 관제 화면(`/ingest`)은 이 PC의 `127.0.0.1`로 열어야 API를 쓸 수 있다(명세 14장).
+ * 같은 네트워크 주소(192.168.x·100.x·ts.net)로 열면 PC 밖 요청이 되어 401을 받는다.
+ * 지금 주소의 포트로 `127.0.0.1` 주소를 만든다. HTTPS 프록시(Tailscale) 주소처럼 서버 포트를 알 수 없으면 null.
+ */
+export function localPcUrl(location: { protocol: string; port: string; pathname: string; hash: string }): string | null {
+  if (location.protocol !== "http:" || !location.port) return null;
+  return `http://127.0.0.1:${location.port}${location.pathname}${location.hash}`;
+}
+
+export const LOCAL_ONLY_MESSAGE = "이 주소에서는 PC 화면을 쓸 수 없어요. 같은 네트워크 주소로 열면 PC 밖 기기로 보여 기록을 받을 수 없습니다. 이 PC에서 127.0.0.1 주소로 열어 주세요.";

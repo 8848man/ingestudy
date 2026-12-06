@@ -6,6 +6,7 @@ import { FirstRun } from "./FirstRun.js";
 import { PreparePanel } from "./PreparePanel.js";
 import { type Card, CATEGORY_LABELS, categoryLabel, isLearningCategory, obsidianLink } from "./studyFlow.js";
 import { useHealth } from "./useHealth.js";
+import { LOCAL_ONLY_MESSAGE, localPcUrl } from "./api.js";
 
 type View = "today" | "devices" | "settings";
 
@@ -55,16 +56,31 @@ export function IngestPage() {
         <a href="#settings" className={view === "settings" ? "active" : ""} aria-current={view === "settings" ? "page" : undefined}><span className="ico">⚙</span>설정 · 자료 연결</a>
       </nav>
       <div className="side-bottom">
-        <div><span className={`dot ${connection === "offline" ? "off" : connection === "checking" ? "wait" : ""}`} style={{ marginRight: 6 }} />{connection === "online" ? "PC 서버 실행 중" : connection === "offline" ? "서버에 연결 안 됨" : "확인 중"}</div>
+        <div><span className={`dot ${connection === "offline" || connection === "unauthorized" ? "off" : connection === "checking" ? "wait" : ""}`} style={{ marginRight: 6 }} />{connection === "online" ? "PC 서버 실행 중" : connection === "offline" ? "서버에 연결 안 됨" : connection === "unauthorized" ? "이 주소에서는 쓸 수 없음" : "확인 중"}</div>
         <a href="/study">폰 학습 화면 열기 ↗</a>
       </div>
     </aside>
     <main className="page">
-      {view === "today" && vaultConfigured === false && !skipped ? <FirstRun onSkip={() => { localStorage.setItem("first-run-skipped", "yes"); setSkipped(true); }} />
+      {connection === "unauthorized" ? <LocalOnlyNotice />
+        : view === "today" && vaultConfigured === false && !skipped ? <FirstRun onSkip={() => { localStorage.setItem("first-run-skipped", "yes"); setSkipped(true); }} />
         : view === "devices" ? <DevicesView />
         : view === "today" ? <>{vaultConfigured === false && <div className="notice" style={{ marginBottom: 16 }}>지식 DB가 연결되지 않았습니다. <button className="btn small" type="button" onClick={() => setSkipped(false)}>연결하기</button></div>}<TodayView vaultConfigured={vaultConfigured} onCount={setOpenCount} /></> : <SettingsView />}
     </main>
   </div>;
+}
+
+/** PC 밖 주소로 `/ingest`를 열어 401을 받았을 때: 서버 꺼짐이 아니라 주소 문제임을 알린다(ISSUE-031). */
+function LocalOnlyNotice() {
+  const url = localPcUrl(window.location);
+  return <section className="card-panel" role="alert">
+    <div className="panel-head"><div><h2>이 주소에서는 PC 화면을 쓸 수 없어요</h2></div></div>
+    <div className="panel-body">
+      <p>{LOCAL_ONLY_MESSAGE}</p>
+      {url ? <div className="actions"><a className="btn primary" href={url}>{url} 로 열기</a></div>
+        : <p className="subtle">PC에서 Ingestudy를 켤 때 터미널에 보이는 <code>http://127.0.0.1:포트</code> 주소 뒤에 <code>/ingest</code>를 붙여 열어 주세요.</p>}
+      <p className="subtle">폰에서 학습하려면 <a href="/study">폰 학습 화면</a>을 여세요.</p>
+    </div>
+  </section>;
 }
 
 const FILTERS = ["all", ...Object.keys(CATEGORY_LABELS), "none"] as const;
@@ -76,13 +92,18 @@ function TodayView({ vaultConfigured, onCount }: { vaultConfigured: boolean | nu
   const [filter, setFilter] = useState<Filter>("all");
   const [error, setError] = useState("");
   useEffect(() => {
+    const getJson = <T,>(path: string) => fetch(path).then((r) => {
+      if (r.status === 401) throw new Error(LOCAL_ONLY_MESSAGE);
+      return r.ok ? r.json() as Promise<T> : Promise.reject(new Error("bad"));
+    });
     Promise.all([
-      fetch("/api/incidents").then((r) => r.json()) as Promise<{ incidents: Incident[] }>,
-      fetch("/api/cards").then((r) => r.json()) as Promise<{ cards: Card[] }>,
+      getJson<{ incidents: Incident[] }>("/api/incidents"),
+      getJson<{ cards: Card[] }>("/api/cards"),
     ]).then(([i, c]) => {
       setIncidents(i.incidents); setCards(c.cards);
       onCount(i.incidents.filter((item) => isLearningCategory(item.category)).length);
-    }).catch(() => setError("기록을 불러오지 못했습니다. 서버가 켜져 있는지 확인하세요."));
+    }).catch((e: unknown) => setError(e instanceof Error && e.message === LOCAL_ONLY_MESSAGE ? LOCAL_ONLY_MESSAGE
+      : "기록을 불러오지 못했습니다. 서버가 켜져 있는지 확인하세요."));
   }, [onCount]);
 
   const list = incidents ?? [];

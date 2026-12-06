@@ -1,7 +1,7 @@
 // Ingestudy 서비스 워커: 앱 화면(정적 파일)만 저장해 PC가 꺼져 있어도 화면이 열리게 한다.
 // API 응답(카드·답변)은 여기서 저장하지 않는다. 오프라인 카드 저장은 1단계 다음 과제.
 // HTTPS(Tailscale) 또는 localhost에서만 동작한다.
-const CACHE = "ingestudy-shell-v1";
+const CACHE = "ingestudy-shell-v2";
 const SHELL = ["/study", "/manifest.webmanifest", "/icon.svg"];
 
 self.addEventListener("install", (event) => {
@@ -20,8 +20,10 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET" || url.origin !== self.location.origin || url.pathname.startsWith("/api/")) return;
   if (request.mode === "navigate") {
     // 화면은 새 버전을 먼저 받고, PC에 닿지 않으면 저장된 화면을 쓴다.
+    // 저장은 폰 학습 화면(`/study`)으로 이동했을 때만 한다. PC 화면(`/ingest`) 등 다른 이동이 `/study` 저장본을 덮지 않게 한다.
+    const isStudy = url.pathname === "/study" || url.pathname === "/study/";
     event.respondWith(fetch(request).then((response) => {
-      if (response.ok) { const copy = response.clone(); void caches.open(CACHE).then((cache) => cache.put("/study", copy)); }
+      if (isStudy && response.ok && !response.redirected) { const copy = response.clone(); void caches.open(CACHE).then((cache) => cache.put("/study", copy)); }
       return response;
     }).catch(() => caches.match("/study").then((cached) => cached ?? Response.error())));
     return;
