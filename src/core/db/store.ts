@@ -180,6 +180,10 @@ CREATE TABLE IF NOT EXISTS evaluation_appeal (
   status TEXT NOT NULL DEFAULT 'pending',
   evaluation_json TEXT
 );
+CREATE TABLE IF NOT EXISTS answer_client (
+  client_id TEXT PRIMARY KEY,
+  answer_id INTEGER NOT NULL UNIQUE REFERENCES answer(id)
+);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `;
 
@@ -391,6 +395,27 @@ export class Store {
   saveAnswer(cardId: string, answer: string, now: string): number {
     const result = this.db.prepare("INSERT INTO answer (card_id, answer, created_at) VALUES (?, ?, ?)").run(cardId, answer, now);
     return Number(result.lastInsertRowid);
+  }
+
+  answerIdForClient(clientId: string): number | undefined {
+    const row = this.db.prepare("SELECT answer_id FROM answer_client WHERE client_id = ?").get(clientId) as { answer_id: number } | undefined;
+    return row?.answer_id;
+  }
+
+  /**
+   * 폰이 오프라인에서 쓴 답을 clientId와 함께 저장한다. 같은 clientId로 다시 오면 새로 만들지 않고 처음 id를 돌려준다
+   * (응답만 놓쳐 다시 보낸 경우 중복 저장 방지).
+   */
+  saveClientAnswer(clientId: string, cardId: string, answer: string, now: string): { id: number; created: boolean } {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const prev = this.db.prepare("SELECT answer_id FROM answer_client WHERE client_id = ?").get(clientId) as { answer_id: number } | undefined;
+      if (prev) { this.db.exec("COMMIT"); return { id: prev.answer_id, created: false }; }
+      const id = this.saveAnswer(cardId, answer, now);
+      this.db.prepare("INSERT INTO answer_client (client_id, answer_id) VALUES (?, ?)").run(clientId, id);
+      this.db.exec("COMMIT");
+      return { id, created: true };
+    } catch (error) { this.db.exec("ROLLBACK"); throw error; }
   }
 
   getAnswer(id: number): AnswerRow | undefined {
