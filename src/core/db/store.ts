@@ -424,6 +424,11 @@ export class Store {
       .run(status, cardId, reason, id);
   }
 
+  retryFollowUp(id: number): boolean {
+    return this.db.prepare("UPDATE feedback_follow_up SET status = 'pending', card_id = NULL WHERE answer_id = ? AND status IN ('deferred', 'failed')")
+      .run(id).changes > 0;
+  }
+
   createAppeal(id: number, reason: string): boolean {
     const result = this.db.prepare("INSERT OR IGNORE INTO evaluation_appeal (answer_id, reason) VALUES (?, ?)").run(id, reason);
     return result.changes > 0;
@@ -436,5 +441,10 @@ export class Store {
   finishAppeal(id: number, status: AppealRow["status"], evaluation: string | null): void {
     this.db.prepare("UPDATE evaluation_appeal SET status = ?, evaluation_json = ? WHERE answer_id = ?")
       .run(status, evaluation, id);
+  }
+
+  retryAppeal(id: number): boolean {
+    return this.db.prepare("UPDATE evaluation_appeal SET status = 'pending', evaluation_json = NULL WHERE answer_id = ? AND status IN ('deferred', 'failed')")
+      .run(id).changes > 0;
   }
 }
