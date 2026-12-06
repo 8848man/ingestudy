@@ -1,0 +1,34 @@
+// Ingestudy 서비스 워커: 앱 화면(정적 파일)만 저장해 PC가 꺼져 있어도 화면이 열리게 한다.
+// API 응답(카드·답변)은 여기서 저장하지 않는다. 오프라인 카드 저장은 1단계 다음 과제.
+// HTTPS(Tailscale) 또는 localhost에서만 동작한다.
+const CACHE = "ingestudy-shell-v1";
+const SHELL = ["/study", "/manifest.webmanifest", "/icon.svg"];
+
+self.addEventListener("install", (event) => {
+  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(SHELL)).then(() => self.skipWaiting()));
+});
+
+self.addEventListener("activate", (event) => {
+  event.waitUntil(caches.keys()
+    .then((keys) => Promise.all(keys.filter((key) => key !== CACHE).map((key) => caches.delete(key))))
+    .then(() => self.clients.claim()));
+});
+
+self.addEventListener("fetch", (event) => {
+  const request = event.request;
+  const url = new URL(request.url);
+  if (request.method !== "GET" || url.origin !== self.location.origin || url.pathname.startsWith("/api/")) return;
+  if (request.mode === "navigate") {
+    // 화면은 새 버전을 먼저 받고, PC에 닿지 않으면 저장된 화면을 쓴다.
+    event.respondWith(fetch(request).then((response) => {
+      if (response.ok) { const copy = response.clone(); void caches.open(CACHE).then((cache) => cache.put("/study", copy)); }
+      return response;
+    }).catch(() => caches.match("/study").then((cached) => cached ?? Response.error())));
+    return;
+  }
+  // 빌드 파일(assets/*)은 이름에 해시가 있어 저장본을 먼저 쓴다.
+  event.respondWith(caches.match(request).then((cached) => cached ?? fetch(request).then((response) => {
+    if (response.ok) { const copy = response.clone(); void caches.open(CACHE).then((cache) => cache.put(request, copy)); }
+    return response;
+  })));
+});
