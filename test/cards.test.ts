@@ -1,16 +1,41 @@
 import type { AddressInfo } from "node:net";
 import { describe, expect, it } from "vitest";
-import { Store } from "../src/core/db/store.js";
+import { Store, type IncidentRow } from "../src/core/db/store.js";
 import { ingestIncidents } from "../src/core/pipeline.js";
 import { FsVaultReader } from "../src/core/vault/reader.js";
 import { LearningWorker } from "../src/core/ai/worker.js";
-import { evaluateAnswer, generateCards, generateFollowUp, parseCard, parseCardSet } from "../src/core/ai/cards.js";
+import { evaluateAnswer, generateCards, generateFollowUp, incidentPriority, parseCard, parseCardSet } from "../src/core/ai/cards.js";
 import { REVIEW_INTERVAL_DAYS } from "../src/core/reviewSchedule.js";
 import type { AiRunner } from "../src/core/ai/runner.js";
 import { createServer } from "../src/server/app.js";
 import { copyFixtureVault } from "./helpers.js";
 
-const draft = { title: "합성 카드", reason: "합성 문제에서 막혔다", explanation: "두 단계를 확인한다", example: "예시 상황", question: "새 상황에 어떻게 적용할까?", rubric: ["원인을 찾는다", "재발을 막는다"], modelAnswer: "원인을 찾고 재발을 막는다" };
+const draft = { title: "합성 카드", reason: "합성 문제에서 막혔다", explanation: "두 단계를 확인한다", example: "예시 상황", question: "새 상황에 어떻게 적용할까?", rubric: ["원인을 찾는다", "재발을 막는다"], modelAnswer: "원인을 찾고 재발을 막는다", task: "다음 합성 작업에서 원인 두 가지를 기록한다" };
+
+it("반복된 사건을 최근 단일 사건보다 먼저 두고 대기열 뒤쪽만 내린다", async () => {
+  const now = new Date("2026-12-08T00:00:00Z");
+  const old = { id: "old", issue_id: "repeat", source_id: 1, occurred_on: "2026-11-01" } as IncidentRow;
+  const repeated = { id: "repeat", issue_id: "repeat", source_id: 2, occurred_on: "2026-11-02" } as IncidentRow;
+  const recent = { id: "recent", issue_id: null, source_id: 3, occurred_on: "2026-12-07" } as IncidentRow;
+  expect(incidentPriority(repeated, [old, repeated, recent], now)).toBe(2);
+  expect(incidentPriority(recent, [old, repeated, recent], now)).toBe(1);
+  const fixture = copyFixtureVault();
+  const store = new Store();
+  try {
+    await ingestIncidents(new FsVaultReader(fixture.root), store);
+    const incident = store.activeIncidents()[0]!;
+    const base = { incident_id: incident.id, ...draft, rubric_json: JSON.stringify(draft.rubric), model_answer: draft.modelAnswer,
+      task_text: draft.task, source_path: incident.source_path };
+    const card = (id: string) => ({ id, incident_id: base.incident_id, title: id, reason: base.reason, explanation: base.explanation,
+      example: base.example, question: base.question, rubric_json: base.rubric_json, model_answer: base.model_answer,
+      task_text: base.task_text, source_path: base.source_path });
+    store.saveCard(card("first"), now.toISOString());
+    store.saveCard(card("tail"), now.toISOString());
+    store.saveCard(card("urgent"), now.toISOString(), true, 2);
+    expect(store.activeCards().map((item) => item.id)).toEqual(["urgent", "first"]);
+    expect(store.getCard("tail")).toBeDefined();
+  } finally { store.close(); fixture.cleanup(); }
+});
 
 it("카드 두 장을 한 번 호출해 만들고 불완전한 응답은 저장하지 않는다", async () => {
   const fixture = copyFixtureVault();
@@ -136,6 +161,14 @@ describe("카드와 평가", () => {
       expect(saved.status).toBe(202);
       const { id } = await saved.json() as { id: number };
       await viWait(() => store.getAnswer(id)?.evaluation_status === "done");
+      expect(cards.cards[0]).toMatchObject({ task: draft.task });
+      expect((await fetch(`${base}/api/answers/${id}/task`, { method: "POST" })).status).toBe(201);
+      expect((await fetch(`${base}/api/answers/${id}/task`, { method: "POST" })).status).toBe(409);
+      const pending = (await (await fetch(`${base}/api/tasks/pending`)).json()) as { tasks: Array<{ id: number; text: string }> };
+      expect(pending.tasks[0]?.text).toBe(draft.task);
+      expect((await fetch(`${base}/api/tasks/${pending.tasks[0]!.id}/follow-up`, { method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ status: "done", result: "합성 결과" }) })).status).toBe(200);
+      expect(store.pendingTasks()).toHaveLength(0);
       expect(store.getAnswer(id)?.evaluation_json).toContain("재발을 막는다");
       const feedback = await fetch(`${base}/api/answers/${id}/feedback`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ feedback: "어려움", note: "예시 추가" }) });
       expect(feedback.status).toBe(200);
