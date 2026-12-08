@@ -111,6 +111,9 @@ export async function evaluateAnswer(store: Store, worker: LearningWorker, answe
     if (evaluation && store.getKnownCheck(answer.card_id)) {
       store.finishKnownCheck(answerId, evaluation.criteria.every((item) => item.status === "충족"), new Date().toISOString());
     }
+      if (evaluation && store.getReviewAttempt(answerId)) {
+        store.finishReview(answerId, evaluation.criteria.every((item) => item.status === "충족"), new Date().toISOString());
+      }
   } catch { store.setEvaluation(answerId, null); }
 }
 

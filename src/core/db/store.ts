@@ -2,7 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import type { IncidentDraft } from "../incident/types.js";
 import type { AiJobKind, AiJobTrigger, AiRunResult } from "../ai/runner.js";
 import type { IncidentCategory } from "../incident/types.js";
-import { KNOWN_CHECK_FIRST_INTERVAL_INDEX, reviewDueAt } from "../reviewSchedule.js";
+import { KNOWN_CHECK_FIRST_INTERVAL_INDEX, nextReviewIntervalIndex, reviewDueAt } from "../reviewSchedule.js";
 
 /**
  * 로컬 SQLite 저장소 (명세 11장의 일부: Source·Incident).
@@ -196,6 +196,11 @@ CREATE TABLE IF NOT EXISTS review_schedule (
   interval_index INTEGER NOT NULL,
   due_at TEXT NOT NULL,
   last_answer_id INTEGER NOT NULL REFERENCES answer(id)
+);
+CREATE TABLE IF NOT EXISTS review_attempt (
+  answer_id INTEGER PRIMARY KEY REFERENCES answer(id),
+  card_id TEXT NOT NULL REFERENCES card(id),
+  status TEXT NOT NULL DEFAULT 'pending'
 );
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `;
@@ -412,12 +417,46 @@ export class Store {
       .get(cardId) as { interval_index: number; due_at: string; last_answer_id: number } | undefined;
   }
 
-  dueReviews(now: string): Array<{ card_id: string; title: string; question: string; rubric_json: string; due_at: string }> {
-    return this.db.prepare(`SELECT schedule.card_id, card.title, card.question, card.rubric_json, schedule.due_at
+  dueReviews(now: string): Array<{ card_id: string; title: string; question: string; rubric_json: string; model_answer: string; due_at: string }> {
+    return this.db.prepare(`SELECT schedule.card_id, card.title, card.question, card.rubric_json, card.model_answer, schedule.due_at
       FROM review_schedule schedule JOIN card ON card.id = schedule.card_id
       JOIN incident ON incident.id = card.incident_id
       WHERE schedule.due_at <= ? AND incident.superseded_at IS NULL
-      ORDER BY schedule.due_at`).all(now) as unknown as Array<{ card_id: string; title: string; question: string; rubric_json: string; due_at: string }>;
+      ORDER BY schedule.due_at`).all(now) as unknown as Array<{ card_id: string; title: string; question: string; rubric_json: string; model_answer: string; due_at: string }>;
+  }
+
+  saveReviewAnswer(cardId: string, answer: string, now: string): number | null {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const due = this.db.prepare(`SELECT 1 FROM review_schedule WHERE card_id = ? AND due_at <= ?
+        AND NOT EXISTS (SELECT 1 FROM review_attempt attempt JOIN answer ON answer.id = attempt.answer_id
+          WHERE attempt.card_id = ? AND attempt.status = 'pending' AND answer.evaluation_status = 'pending')`).get(cardId, now, cardId);
+      if (!due) { this.db.exec("COMMIT"); return null; }
+      const id = this.saveAnswer(cardId, answer, now);
+      this.db.prepare("INSERT INTO review_attempt (answer_id, card_id) VALUES (?, ?)").run(id, cardId);
+      this.db.exec("COMMIT");
+      return id;
+    } catch (error) { this.db.exec("ROLLBACK"); throw error; }
+  }
+
+  getReviewAttempt(answerId: number): { card_id: string; status: string } | undefined {
+    return this.db.prepare("SELECT card_id, status FROM review_attempt WHERE answer_id = ?").get(answerId) as { card_id: string; status: string } | undefined;
+  }
+
+  finishReview(answerId: number, passed: boolean, now: string): void {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const attempt = this.getReviewAttempt(answerId);
+      if (!attempt || attempt.status !== "pending") { this.db.exec("COMMIT"); return; }
+      const schedule = this.getReviewSchedule(attempt.card_id);
+      if (schedule && schedule.due_at <= now) {
+        const index = nextReviewIntervalIndex(schedule.interval_index, passed);
+        this.db.prepare("UPDATE review_schedule SET interval_index = ?, due_at = ?, last_answer_id = ? WHERE card_id = ?")
+          .run(index, reviewDueAt(now, index), answerId, attempt.card_id);
+      }
+      this.db.prepare("UPDATE review_attempt SET status = ? WHERE answer_id = ?").run(passed ? "passed" : "failed", answerId);
+      this.db.exec("COMMIT");
+    } catch (error) { this.db.exec("ROLLBACK"); throw error; }
   }
 
   finishKnownCheck(answerId: number, passed: boolean, now: string): void {

@@ -24,6 +24,7 @@ export interface AnswerState {
   evaluation: Evaluation | null;
   feedback: string | null;
   knownCheck?: string | null;
+  review?: string | null;
   followUp?: { status: string; card_id: string | null; reason: string | null } | null;
   appeal?: { reason: string; status: string; evaluation: Evaluation | null } | null;
   /** 이 폰이 만든 답 구별 id(미전송 답변 중복 방지) */

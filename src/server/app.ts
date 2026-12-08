@@ -197,6 +197,21 @@ export function createServer(deps: ServerDeps): http.Server {
         return sendJson(res, 202, { id: saved.id });
       } catch { return sendJson(res, 400, { error: "invalid_json" }); }
     }
+    if (req.method === "POST" && /^\/api\/reviews\/[^/]+\/answer$/.test(url.pathname)) {
+      try {
+        const cardId = decodeURIComponent(url.pathname.split("/")[3]!);
+        const body = await readJson(req);
+        if (typeof body.answer !== "string" || !body.answer.trim() || body.answer.length > 4000) {
+          return sendJson(res, 400, { error: "invalid_answer" });
+        }
+        const id = deps.store.saveReviewAnswer(cardId, body.answer.trim(), new Date().toISOString());
+        if (id === null) return sendJson(res, 409, { error: "review_not_due" });
+        const worker = deps.getWorker?.() ?? deps.worker;
+        if (worker) void evaluateAnswer(deps.store, worker, id);
+        else deps.store.setEvaluation(id, null);
+        return sendJson(res, 202, { id });
+      } catch { return sendJson(res, 400, { error: "invalid_json" }); }
+    }
     if (req.method === "POST" && /^\/api\/answers\/\d+\/feedback$/.test(url.pathname)) {
       try {
         const id = Number(url.pathname.split("/")[3]);
@@ -287,7 +302,8 @@ export function createServer(deps: ServerDeps): http.Server {
     }
     if (url.pathname === "/api/reviews/due") {
       return sendJson(res, 200, { reviews: deps.store.dueReviews(new Date().toISOString()).map((row) => ({
-        cardId: row.card_id, title: row.title, question: row.question, rubric: JSON.parse(row.rubric_json), dueAt: row.due_at,
+        cardId: row.card_id, title: row.title, question: row.question, rubric: JSON.parse(row.rubric_json),
+        modelAnswer: row.model_answer, dueAt: row.due_at,
       })) });
     }
     if (/^\/api\/answers\/\d+$/.test(url.pathname)) {
@@ -297,6 +313,7 @@ export function createServer(deps: ServerDeps): http.Server {
       return answer ? sendJson(res, 200, { answer: { id: answer.id, evaluationStatus: answer.evaluation_status,
         evaluation: answer.evaluation_json ? JSON.parse(answer.evaluation_json) : null, feedback: answer.feedback,
         followUp: deps.store.getFollowUp(id), knownCheck: deps.store.getKnownCheck(answer.card_id)?.status ?? null,
+        review: deps.store.getReviewAttempt(id)?.status ?? null,
         appeal: appeal ? { reason: appeal.reason, status: appeal.status,
           evaluation: appeal.evaluation_json ? JSON.parse(appeal.evaluation_json) : null } : null } }) : sendJson(res, 404, { error: "not_found" });
     }

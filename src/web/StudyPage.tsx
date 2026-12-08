@@ -8,6 +8,7 @@ import {
 import { useHealth } from "./useHealth.js";
 import { type PairStatus, UNAUTHORIZED_EVENT, apiFetch, fetchPairStatus } from "./api.js";
 import { PairScreen } from "./PairScreen.js";
+import { ReviewTab } from "./ReviewTab.js";
 import {
   type FlushResult, OFFLINE_CARD_LIMIT, OFFLINE_EVENT, clearOfflineCards, connectionLabel, flushOutbox, loadOutbox, newClientId,
   offlineQueue, queueAnswer, queueFeedback, saveOfflineCards,
@@ -34,7 +35,7 @@ async function flushNow(): Promise<void> {
   } finally { flushing = false; notifyOffline(); }
 }
 
-type Tab = "today" | "settings";
+type Tab = "today" | "review" | "settings";
 
 /** 폰 학습 화면 `/study` — 흐름은 docs/ux-flow.md 1장 */
 export function StudyPage() {
@@ -79,11 +80,11 @@ export function StudyPage() {
         {pair === "checking" ? <div className="row" style={{ justifyContent: "flex-start" }}><span className="spinner" aria-hidden="true" /><span className="subtle">PC 연결 확인 중…</span></div>
           : pair === "offline" && !offlineStudy ? <Offline onRetry={() => { setPair("checking"); void fetchPairStatus().then(setPair); }} />
           : !paired && !offlineStudy ? <PairScreen status={pair} onStatus={setPair} />
-          : tab === "today" ? <TodayTab /> : <SettingsTab />}
+          : tab === "today" ? <TodayTab /> : tab === "review" ? <ReviewTab online={online} /> : <SettingsTab />}
       </main>
       {(paired || offlineStudy) && <nav className="tabbar" aria-label="하단 메뉴">
         <button type="button" className={tab === "today" ? "active" : ""} aria-current={tab === "today" ? "page" : undefined} onClick={() => setTab("today")}><span className="icon">⌂</span>오늘</button>
-        <button type="button" disabled title="1단계 예정"><span className="icon">↻</span>복습<small>준비 중</small></button>
+        <button type="button" className={tab === "review" ? "active" : ""} aria-current={tab === "review" ? "page" : undefined} onClick={() => setTab("review")}><span className="icon">↻</span>복습</button>
         <button type="button" disabled title="1단계 예정"><span className="icon">◷</span>기록<small>준비 중</small></button>
         <button type="button" className={tab === "settings" ? "active" : ""} aria-current={tab === "settings" ? "page" : undefined} onClick={() => setTab("settings")}><span className="icon">⚙</span>설정</button>
       </nav>}
