@@ -80,7 +80,11 @@ export function StudyPage() {
         {pair === "checking" ? <div className="row" style={{ justifyContent: "flex-start" }}><span className="spinner" aria-hidden="true" /><span className="subtle">PC 연결 확인 중…</span></div>
           : pair === "offline" && !offlineStudy ? <Offline onRetry={() => { setPair("checking"); void fetchPairStatus().then(setPair); }} />
           : !paired && !offlineStudy ? <PairScreen status={pair} onStatus={setPair} />
-          : tab === "today" ? <TodayTab /> : tab === "review" ? <ReviewTab online={online} /> : <SettingsTab />}
+          : <>
+            <div hidden={tab !== "today"}><TodayTab onReview={() => setTab("review")} /></div>
+            {tab === "review" && <ReviewTab online={online} />}
+            {tab === "settings" && <SettingsTab />}
+          </>}
       </main>
       {(paired || offlineStudy) && <nav className="tabbar" aria-label="하단 메뉴">
         <button type="button" className={tab === "today" ? "active" : ""} aria-current={tab === "today" ? "page" : undefined} onClick={() => setTab("today")}><span className="icon">⌂</span>오늘</button>
@@ -113,7 +117,9 @@ function Steps({ phase }: { phase: StudyPhase }) {
   </>;
 }
 
-function TodayTab() {
+function TodayTab({ onReview }: { onReview: () => void }) {
+  const [pendingTasks, setPendingTasks] = useState<Array<{ id: number; title: string; text: string }>>([]);
+  const [taskResult, setTaskResult] = useState("");
   const [cards, setCards] = useState<Card[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [selected, setSelected] = useState(0);
@@ -131,14 +137,28 @@ function TodayTab() {
   const [error, setError] = useState("");
   /** PC에 닿지 않아 이 폰에 저장된 카드로 학습하는 중 */
   const [offline, setOffline] = useState(false);
+  const [dueReviews, setDueReviews] = useState(0);
+  const [taskChoice, setTaskChoice] = useState<"unset" | "selected" | "skipped">("unset");
   const card = cards[selected];
   const phase = studyPhase({ loaded, cardCount: cards.length, questionOpen, submitted: submitted !== null, feedbackOpen, feedbackSent: submitted?.feedback ?? null });
+
+  useEffect(() => {
+    if (phase !== "regen" || offline) return;
+    let active = true;
+    const load = () => { void apiFetch("/api/reviews/due").then((response) => response.json())
+      .then((body: { reviews: unknown[] }) => { if (active) setDueReviews(body.reviews.length); }).catch(() => {}); };
+    load();
+    const timer = setInterval(load, 15_000);
+    return () => { active = false; clearInterval(timer); };
+  }, [phase, offline]);
 
   useEffect(() => {
     void loadCards().then((result) => {
       setCards(result.cards); setOffline(result.offline); setLoaded(true);
       if (result.offline && result.cards.length === 0) setError("카드를 불러오지 못했습니다. PC 서버가 켜져 있는지 확인하세요.");
     });
+    void apiFetch("/api/tasks/pending").then((response) => response.json())
+      .then((body: { tasks: Array<{ id: number; title: string; text: string }> }) => setPendingTasks(body.tasks)).catch(() => {});
   }, []);
   // 미전송 답을 올렸으면 서버 답변 id로 바꿔 AI 평가를 이어 받는다.
   useEffect(() => {
@@ -167,6 +187,31 @@ function TodayTab() {
   function resetCardState() {
     setQuestionOpen(false); setFeedbackOpen(false); setShowQueue(false); setAnswer(""); setSubmitted(null); setNote("");
     setPendingFeedback(null); setFeedbackReason(""); setAppealOpen(false); setAppealReason(""); setError("");
+    setTaskChoice("unset");
+  }
+
+  async function chooseTask() {
+    if (!submitted || submitted.queued || busy) return;
+    setBusy(true);
+    try {
+      const response = await apiFetch(`/api/answers/${submitted.id}/task`, { method: "POST" });
+      if (!response.ok) throw new Error();
+      setTaskChoice("selected"); setError("");
+    } catch { setError("실행 task를 저장하지 못했어요. 다시 선택해 주세요."); }
+    finally { setBusy(false); }
+  }
+
+  async function followUpTask(status: "done" | "not_done" | "skipped") {
+    const task = pendingTasks[0];
+    if (!task || busy) return;
+    setBusy(true);
+    try {
+      const response = await apiFetch(`/api/tasks/${task.id}/follow-up`, { method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ status, result: taskResult }) });
+      if (!response.ok) throw new Error();
+      setPendingTasks((current) => current.slice(1)); setTaskResult(""); setError("");
+    } catch { setError("task 결과를 저장하지 못했어요. 다시 시도해 주세요."); }
+    finally { setBusy(false); }
   }
   function selectCard(index: number) { setSelected(index); resetCardState(); window.scrollTo(0, 0); }
 
@@ -256,6 +301,18 @@ function TodayTab() {
   </div> : null;
   const errorBox = error ? <div className="panel alert" role="alert" style={{ marginBottom: 14 }}>{error}</div> : null;
 
+  if (pendingTasks.length > 0 && !offline) return <>
+    {errorBox}
+    <p className="eyebrow">오늘 · 지난 실행 task 회수</p>
+    <h2>{pendingTasks[0]!.title}</h2>
+    <div className="panel soft"><div className="label">다음 작업 세션에서 해 보기로 한 일</div><p className="copy">{pendingTasks[0]!.text}</p></div>
+    <div className="field"><label htmlFor="task-result">결과 붙여넣기 (선택)</label>
+      <textarea id="task-result" value={taskResult} maxLength={4000} rows={4} onChange={(event) => setTaskResult(event.target.value)} /></div>
+    <div className="actions"><button type="button" className="btn primary" disabled={busy} onClick={() => void followUpTask("done")}>했음</button>
+      <button type="button" className="btn" disabled={busy} onClick={() => void followUpTask("not_done")}>못 함</button>
+      <button type="button" className="btn" disabled={busy} onClick={() => void followUpTask("skipped")}>건너뜀</button></div>
+  </>;
+
   if (phase === "loading") return <div className="row" style={{ justifyContent: "flex-start" }}><span className="spinner" aria-hidden="true" /><span className="subtle">카드를 불러오는 중…</span></div>;
 
   if (phase === "empty" && offline) return <>
@@ -291,7 +348,9 @@ function TodayTab() {
       {!status || status === "pending" ? <>
         <div className="panel soft"><div className="row" style={{ justifyContent: "flex-start" }}><span className="spinner" aria-hidden="true" />
           <div><div className="value">{message.title}</div><div className="subtle">{message.detail}</div></div></div></div>
-        <p className="subtle">복습할 문항이 생기면(1단계) 기다리는 동안 예전에 배운 것을 복습하게 돼요. 지금은 준비가 끝나면 바로 알려 드려요.</p>
+        {dueReviews > 0 ? <div className="panel warm"><div className="label">예전에 배운 것들을 복습해볼까요?</div>
+          <p className="subtle">기다리는 동안 만기 문항 {dueReviews}개를 풀 수 있어요. 새 카드가 준비되면 오늘 탭에서 이어 가세요.</p>
+          <button type="button" className="btn primary full" onClick={onReview}>복습 문항 풀기 →</button></div> : null}
       </> : <>
         <h2>{message.title}</h2>
         <p className="lead">{message.detail}</p>
@@ -365,12 +424,19 @@ function TodayTab() {
         : <EvaluationList evaluation={submitted.evaluation} />}
       {submitted.evaluationStatus === "done" && <Appeal submitted={submitted} open={appealOpen} setOpen={setAppealOpen} reason={appealReason} setReason={setAppealReason} onSend={() => void sendAppeal()} onRetry={() => void retry("appeal")} busy={busy} />}
     </div>
+    {!card.knownCheck && card.task && <div className="panel soft"><div className="label">다음 작업 세션의 실행 task (선택)</div>
+      <p className="copy">{card.task}</p>
+      {taskChoice === "unset" ? <div className="actions"><button type="button" className="btn primary" disabled={submitted.queued || busy} onClick={() => void chooseTask()}>이 task 해 보기</button>
+        <button type="button" className="btn" onClick={() => setTaskChoice("skipped")}>이번에는 건너뛰기</button></div>
+        : <p className="subtle">{taskChoice === "selected" ? "다음에 오늘 탭을 열면 결과를 물어볼게요." : "이번 task는 건너뛰었어요."}</p>}
+      {submitted.queued && taskChoice === "unset" && <p className="subtle">PC에 연결되면 task를 선택할 수 있어요.</p>}
+    </div>}
     {card.knownCheck ? <>
       {submitted.knownCheck === "passed" && <div className="panel soft" role="status">확인 문제를 통과했어요. 이 개념은 학습함으로 기록하고 3일 뒤 복습하도록 예약했어요.</div>}
       {submitted.knownCheck === "failed" && <div className="panel warm" role="status">확인 문제를 통과하지 못했어요. 원래 카드를 다시 학습할 수 있어요.</div>}
       {submitted.evaluationStatus === "failed" && <div className="panel warm" role="status">평가를 마치지 못해 학습함으로 기록하지 않았어요. 다시 답해 주세요.</div>}
       {submitted.evaluationStatus !== "pending" && <div className="actions"><button type="button" className="btn primary full" onClick={() => void refreshCards(() => 0)}>대기열로 돌아가기 →</button></div>}
-    </> : <div className="actions"><button type="button" className="btn primary full" onClick={() => { setFeedbackOpen(true); window.scrollTo(0, 0); }}>피드백 남기기 →</button></div>}
+    </> : <div className="actions"><button type="button" className="btn primary full" disabled={!!card.task && taskChoice === "unset"} onClick={() => { setFeedbackOpen(true); window.scrollTo(0, 0); }}>피드백 남기기 →</button></div>}
   </>;
 
   if (phase === "feedback" && submitted) {

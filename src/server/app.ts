@@ -212,6 +212,23 @@ export function createServer(deps: ServerDeps): http.Server {
         return sendJson(res, 202, { id });
       } catch { return sendJson(res, 400, { error: "invalid_json" }); }
     }
+    if (req.method === "POST" && /^\/api\/answers\/\d+\/task$/.test(url.pathname)) {
+      const id = Number(url.pathname.split("/")[3]);
+      return deps.store.chooseTask(id, new Date().toISOString())
+        ? sendJson(res, 201, { ok: true }) : sendJson(res, 409, { error: "task_unavailable" });
+    }
+    if (req.method === "POST" && /^\/api\/tasks\/\d+\/follow-up$/.test(url.pathname)) {
+      try {
+        const id = Number(url.pathname.split("/")[3]);
+        const body = await readJson(req);
+        if (!["done", "not_done", "skipped"].includes(body.status as string)
+          || (body.result !== undefined && (typeof body.result !== "string" || body.result.length > 4000))) {
+          return sendJson(res, 400, { error: "invalid_task_follow_up" });
+        }
+        return deps.store.followUpTask(id, body.status as "done" | "not_done" | "skipped", typeof body.result === "string" ? body.result.trim() : null, new Date().toISOString())
+          ? sendJson(res, 200, { ok: true }) : sendJson(res, 409, { error: "task_unavailable" });
+      } catch { return sendJson(res, 400, { error: "invalid_json" }); }
+    }
     if (req.method === "POST" && /^\/api\/answers\/\d+\/feedback$/.test(url.pathname)) {
       try {
         const id = Number(url.pathname.split("/")[3]);
@@ -296,10 +313,11 @@ export function createServer(deps: ServerDeps): http.Server {
     }
     if (url.pathname === "/api/cards") {
       const cards = deps.store.activeCards().map((r) => ({ id: r.id, title: r.title, reason: r.reason, explanation: r.explanation,
-        example: r.example, question: r.question, rubric: JSON.parse(r.rubric_json), modelAnswer: r.model_answer, sourcePath: r.source_path,
+        example: r.example, question: r.question, rubric: JSON.parse(r.rubric_json), modelAnswer: r.model_answer, task: r.task_text, sourcePath: r.source_path,
         knownCheck: !!deps.store.getKnownCheck(r.id) }));
       return sendJson(res, 200, { cards });
     }
+    if (url.pathname === "/api/tasks/pending") return sendJson(res, 200, { tasks: deps.store.pendingTasks() });
     if (url.pathname === "/api/reviews/due") {
       return sendJson(res, 200, { reviews: deps.store.dueReviews(new Date().toISOString()).map((row) => ({
         cardId: row.card_id, title: row.title, question: row.question, rubric: JSON.parse(row.rubric_json),

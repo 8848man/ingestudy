@@ -12,6 +12,7 @@ export interface Card {
   question: string;
   rubric: string[];
   modelAnswer: string;
+  task?: string | null;
   sourcePath: string;
   knownCheck?: boolean;
 }

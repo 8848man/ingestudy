@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { Store } from "../db/store.js";
+import type { IncidentRow, Store } from "../db/store.js";
 import type { LearningWorker } from "./worker.js";
 import { INCIDENT_BATCH_SIZE, INCIDENT_QUOTE_LENGTH, parseBatch } from "./batch.js";
 
@@ -11,6 +11,7 @@ export interface CardDraft {
   question: string;
   rubric: string[];
   modelAnswer: string;
+  task?: string;
 }
 
 export interface Evaluation {
@@ -30,6 +31,7 @@ export function parseCard(output: string): CardDraft {
   if (!Array.isArray(v.rubric) || v.rubric.length < 2 || v.rubric.length > 4 || v.rubric.some((x) => typeof x !== "string" || !x.trim())) {
     throw new Error("평가 기준표는 2~4개 문장이어야 합니다.");
   }
+  if (v.task !== undefined && (typeof v.task !== "string" || v.task.length > 500)) throw new Error("실행 task가 올바르지 않습니다.");
   return v as unknown as CardDraft;
 }
 
@@ -56,18 +58,30 @@ function cardId(incidentId: string): string {
   return createHash("sha256").update(incidentId).digest("hex").slice(0, 24);
 }
 
+/** 반복된 막힘을 먼저, 그다음 최근 7일 막힘을 고른다. 서로 다른 출처만 반복으로 센다. */
+export function incidentPriority(incident: IncidentRow, incidents: IncidentRow[], now: Date): number {
+  if (incident.issue_id && new Set(incidents.filter((item) => item.issue_id === incident.issue_id).map((item) => item.source_id)).size >= 2) return 2;
+  if (incident.occurred_on && Date.parse(incident.occurred_on) >= now.getTime() - 7 * 86_400_000) return 1;
+  return 0;
+}
+
 export async function generateCards(store: Store, worker: LearningWorker, maxCards = 6, shouldStop: () => boolean = () => false, onProgress: () => void = () => {}): Promise<{ generated: number; failed: number; deferred: number }> {
-  const candidates = store.activeIncidents().filter((i) =>
-    (i.category === "concept_gap" || i.category === "tool_usage") && !store.cardForIncident(i.id));
+  const incidents = store.activeIncidents();
+  const now = new Date();
+  const candidates = incidents.filter((i) =>
+    (i.category === "concept_gap" || i.category === "tool_usage") && !store.cardForIncident(i.id))
+    .sort((a, b) => incidentPriority(b, incidents, now) - incidentPriority(a, incidents, now)
+      || (b.occurred_on ?? "").localeCompare(a.occurred_on ?? "") || a.id.localeCompare(b.id));
   let generated = 0;
   let failed = 0;
   let deferred = 0;
   const available = Math.max(0, maxCards - store.activeCards().length);
-  const selected = candidates.slice(0, available);
+  // 대기열이 꽉 찼어도 반복 막힘 한 건은 끼워 넣고 뒤쪽 한 장을 내린다.
+  const selected = candidates.slice(0, available || (candidates[0] && incidentPriority(candidates[0], incidents, now) === 2 ? 1 : 0));
   for (let i = 0; i < selected.length; i += INCIDENT_BATCH_SIZE) {
     if (shouldStop()) break;
     const batch = selected.slice(i, i + INCIDENT_BATCH_SIZE);
-    const prompt = `각 막힘에서 학습 카드 1장을 만드세요. 확인되지 않은 사실은 단정하지 말고, 제공된 근거 밖의 구체적 프로젝트 정보는 만들지 마세요. 입력 id를 그대로 사용해 JSON 배열만 출력하세요. 각 항목의 키: id, title, reason, explanation, example, question, rubric(문자열 2~4개), modelAnswer. 모든 입력에 한 항목씩 답하세요. question은 새로운 상황에 적용하는 서술형 문제로, modelAnswer는 rubric의 모든 요소를 충족하게 하세요.\n막힘: ${JSON.stringify(batch.map((incident) => ({ id: incident.id, category: incident.category, quote: incident.quote.slice(0, INCIDENT_QUOTE_LENGTH) })))}`;
+    const prompt = `각 막힘에서 학습 카드 1장을 만드세요. 확인되지 않은 사실은 단정하지 말고, 제공된 근거 밖의 구체적 프로젝트 정보는 만들지 마세요. 입력 id를 그대로 사용해 JSON 배열만 출력하세요. 각 항목의 키: id, title, reason, explanation, example, question, rubric(문자열 2~4개), modelAnswer, task. task는 다음 실제 작업 세션에서 해 볼 작은 행동 1개입니다. 모든 입력에 한 항목씩 답하세요. question은 새로운 상황에 적용하는 서술형 문제로, modelAnswer는 rubric의 모든 요소를 충족하게 하세요.\n막힘: ${JSON.stringify(batch.map((incident) => ({ id: incident.id, category: incident.category, quote: incident.quote.slice(0, INCIDENT_QUOTE_LENGTH) })))}`;
     let parsed: Map<string, CardDraft> | undefined;
     const result = await worker.run({ kind: "generate_set", trigger: "batch", prompt }, (output) => {
       const allowed = new Set(batch.map((incident) => incident.id));
@@ -83,12 +97,13 @@ export async function generateCards(store: Store, worker: LearningWorker, maxCar
     });
     if (result.error?.code === "limit") { deferred = selected.length - i; break; }
     if (!result.ok || !parsed) { failed += batch.length; for (const _ of batch) onProgress(); continue; }
-    for (const incident of batch) {
+    for (const incident of [...batch].reverse()) {
       const card = parsed.get(incident.id)!;
       try {
+        const priority = incidentPriority(incident, incidents, now) > 0;
         store.saveCard({ id: cardId(incident.id), incident_id: incident.id, title: card.title, reason: card.reason,
           explanation: card.explanation, example: card.example, question: card.question,
-          rubric_json: JSON.stringify(card.rubric), model_answer: card.modelAnswer, source_path: incident.source_path }, new Date().toISOString());
+          rubric_json: JSON.stringify(card.rubric), model_answer: card.modelAnswer, task_text: card.task ?? null, source_path: incident.source_path }, new Date().toISOString(), priority, maxCards);
         generated++;
       } catch { failed++; }
       onProgress();
@@ -128,7 +143,7 @@ export async function generateFollowUp(store: Store, worker: LearningWorker, ans
     : feedback === "이미 앎" ? "기존 설명을 반복하지 말고 이해 확인용 새 적용 문제 한 개를 내세요."
     : "주제가 안 맞음이면 같은 근거에서 더 적절한 학습 주제를 고르고, 설명이 별로이면 설명 방식과 예시를 바꾸세요.";
   const remaining = store.activeCards().filter((item) => item.id !== card.id).slice(0, 6);
-  const prompt = `학습 피드백을 반영해 다음 카드 세트 5~7장을 JSON 배열로 만드세요. 각 객체의 키: title, reason, explanation, example, question, rubric(문자열 2~4개), modelAnswer. 근거에 없는 프로젝트 사실을 만들지 마세요. ${direction}\n기존 카드: ${JSON.stringify({ title: card.title, explanation: card.explanation, question: card.question })}\n뒤쪽 대기열의 학습 주제: ${JSON.stringify(remaining.map((item) => item.title))}\n피드백: ${feedback}\n도움 안 됨 이유: ${store.getFollowUp(answerId)?.reason ?? "없음"}\n메모: ${answer.feedback_note ?? "없음"}\n평가: ${answer.evaluation_json ?? "없음"}`;
+  const prompt = `학습 피드백을 반영해 다음 카드 세트 5~7장을 JSON 배열로 만드세요. 각 객체의 키: title, reason, explanation, example, question, rubric(문자열 2~4개), modelAnswer, task. task는 다음 실제 작업 세션에서 해 볼 작은 행동 1개입니다. 근거에 없는 프로젝트 사실을 만들지 마세요. ${direction}\n기존 카드: ${JSON.stringify({ title: card.title, explanation: card.explanation, question: card.question })}\n뒤쪽 대기열의 학습 주제: ${JSON.stringify(remaining.map((item) => item.title))}\n피드백: ${feedback}\n도움 안 됨 이유: ${store.getFollowUp(answerId)?.reason ?? "없음"}\n메모: ${answer.feedback_note ?? "없음"}\n평가: ${answer.evaluation_json ?? "없음"}`;
   const result = await worker.run({ kind: "generate_set", trigger: "feedback", prompt });
   if (!result.ok || !result.output) {
     store.finishFollowUp(answerId, result.error?.code === "limit" ? "deferred" : "failed", null, result.error?.message ?? "후속 카드를 만들 수 없습니다.");
@@ -140,7 +155,7 @@ export async function generateFollowUp(store: Store, worker: LearningWorker, ans
       id: createHash("sha256").update(`follow-up:${answerId}:${index}`).digest("hex").slice(0, 24),
       incident_id: card.incident_id, title: draft.title, reason: draft.reason, explanation: draft.explanation,
       example: draft.example, question: draft.question, rubric_json: JSON.stringify(draft.rubric),
-      model_answer: draft.modelAnswer, source_path: card.source_path,
+      model_answer: draft.modelAnswer, task_text: draft.task ?? null, source_path: card.source_path,
     }));
     store.replaceQueueAfter(card.id, cards, `feedback:${answerId}`, new Date().toISOString(), feedback === "이미 앎");
     store.finishFollowUp(answerId, "ready", cards[0]!.id, null);

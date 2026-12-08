@@ -65,6 +65,7 @@ export interface CardRow {
   question: string;
   rubric_json: string;
   model_answer: string;
+  task_text?: string | null;
   source_path: string;
   created_at: string;
 }
@@ -150,6 +151,7 @@ CREATE TABLE IF NOT EXISTS card (
   question TEXT NOT NULL,
   rubric_json TEXT NOT NULL,
   model_answer TEXT NOT NULL,
+  task_text TEXT,
   source_path TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
@@ -202,6 +204,16 @@ CREATE TABLE IF NOT EXISTS review_attempt (
   card_id TEXT NOT NULL REFERENCES card(id),
   status TEXT NOT NULL DEFAULT 'pending'
 );
+CREATE TABLE IF NOT EXISTS action_task (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  card_id TEXT NOT NULL REFERENCES card(id),
+  answer_id INTEGER NOT NULL UNIQUE REFERENCES answer(id),
+  text TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  result TEXT,
+  created_at TEXT NOT NULL,
+  followed_at TEXT
+);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `;
 
@@ -212,6 +224,8 @@ export class Store {
     this.db = new DatabaseSync(file);
     this.db.exec("PRAGMA foreign_keys = ON;");
     this.db.exec(SCHEMA);
+    const columns = this.db.prepare("PRAGMA table_info(card)").all() as unknown as Array<{ name: string }>;
+    if (!columns.some((column) => column.name === "task_text")) this.db.exec("ALTER TABLE card ADD COLUMN task_text TEXT");
     this.db.exec(`INSERT OR IGNORE INTO card_queue (card_id, position, batch_id)
       SELECT id, rowid, 'legacy' FROM card WHERE id NOT IN (SELECT card_id FROM card_queue)`);
   }
@@ -368,12 +382,19 @@ export class Store {
     return this.db.prepare("SELECT * FROM card WHERE incident_id = ?").get(id) as unknown as CardRow | undefined;
   }
 
-  saveCard(card: Omit<CardRow, "created_at">, now: string): void {
-    this.db.prepare(`INSERT INTO card (id, incident_id, title, reason, explanation, example, question, rubric_json, model_answer, source_path, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(card.id, card.incident_id, card.title, card.reason, card.explanation, card.example, card.question, card.rubric_json, card.model_answer, card.source_path, now);
-    const next = this.db.prepare("SELECT COALESCE(max(position), 0) + 1 AS position FROM card_queue").get() as { position: number };
-    this.db.prepare("INSERT INTO card_queue (card_id, position, batch_id) VALUES (?, ?, ?)").run(card.id, next.position, "batch");
+  saveCard(card: Omit<CardRow, "created_at">, now: string, priority = false, maxPending?: number): void {
+    this.db.prepare(`INSERT INTO card (id, incident_id, title, reason, explanation, example, question, rubric_json, model_answer, task_text, source_path, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(card.id, card.incident_id, card.title, card.reason, card.explanation, card.example, card.question, card.rubric_json, card.model_answer, card.task_text ?? null, card.source_path, now);
+    const next = this.db.prepare(`SELECT ${priority ? "COALESCE(min(position), 0) - 1" : "COALESCE(max(position), 0) + 1"} AS position FROM card_queue`).get() as { position: number };
+    this.db.prepare("INSERT INTO card_queue (card_id, position, batch_id) VALUES (?, ?, ?)").run(card.id, next.position, priority ? "incident_priority" : "batch");
+    if (priority && maxPending !== undefined) {
+      const rows = this.db.prepare("SELECT card_id FROM card_queue WHERE status = 'pending' ORDER BY position").all() as unknown as Array<{ card_id: string }>;
+      // 현재 화면에 있을 수 있는 맨 앞 카드는 폐기하지 않고, 뒤쪽만 줄인다.
+      for (const row of rows.slice(Math.max(maxPending, 2))) {
+        this.db.prepare("UPDATE card_queue SET status = 'discarded' WHERE card_id = ?").run(row.card_id);
+      }
+    }
   }
 
   activeCards(): CardRow[] {
@@ -393,9 +414,9 @@ export class Store {
       this.db.prepare("UPDATE card_queue SET status = ? WHERE card_id = ?").run(knownCheck ? "checking" : "studied", cardId);
       let position = (this.db.prepare("SELECT COALESCE(max(position), 0) AS position FROM card_queue").get() as { position: number }).position;
       for (const card of cards) {
-        this.db.prepare(`INSERT INTO card (id, incident_id, title, reason, explanation, example, question, rubric_json, model_answer, source_path, created_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(card.id, card.incident_id, card.title, card.reason, card.explanation,
-          card.example, card.question, card.rubric_json, card.model_answer, card.source_path, now);
+        this.db.prepare(`INSERT INTO card (id, incident_id, title, reason, explanation, example, question, rubric_json, model_answer, task_text, source_path, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(card.id, card.incident_id, card.title, card.reason, card.explanation,
+          card.example, card.question, card.rubric_json, card.model_answer, card.task_text ?? null, card.source_path, now);
         this.db.prepare("INSERT INTO card_queue (card_id, position, batch_id) VALUES (?, ?, ?)").run(card.id, ++position, batchId);
       }
       if (knownCheck && cards[0]) this.db.prepare("INSERT INTO known_check (check_card_id, original_card_id) VALUES (?, ?)").run(cards[0].id, cardId);
@@ -512,6 +533,25 @@ export class Store {
 
   getAnswer(id: number): AnswerRow | undefined {
     return this.db.prepare("SELECT * FROM answer WHERE id = ?").get(id) as unknown as AnswerRow | undefined;
+  }
+
+  chooseTask(answerId: number, now: string): boolean {
+    const answer = this.getAnswer(answerId);
+    const card = answer && this.getCard(answer.card_id);
+    if (!answer || !card?.task_text?.trim() || this.getReviewAttempt(answerId)) return false;
+    return this.db.prepare("INSERT OR IGNORE INTO action_task (card_id, answer_id, text, created_at) VALUES (?, ?, ?, ?)")
+      .run(card.id, answerId, card.task_text, now).changes > 0;
+  }
+
+  pendingTasks(): Array<{ id: number; card_id: string; title: string; text: string; created_at: string }> {
+    return this.db.prepare(`SELECT task.id, task.card_id, card.title, task.text, task.created_at FROM action_task task
+      JOIN card ON card.id = task.card_id WHERE task.status = 'pending' ORDER BY task.created_at, task.id`)
+      .all() as unknown as Array<{ id: number; card_id: string; title: string; text: string; created_at: string }>;
+  }
+
+  followUpTask(id: number, status: "done" | "not_done" | "skipped", result: string | null, now: string): boolean {
+    return this.db.prepare("UPDATE action_task SET status = ?, result = ?, followed_at = ? WHERE id = ? AND status = 'pending'")
+      .run(status, result, now, id).changes > 0;
   }
 
   setEvaluation(id: number, evaluation: string | null): void {
