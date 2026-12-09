@@ -6,6 +6,7 @@ import { afterEach, expect, it } from "vitest";
 import { loadConfig, saveSettings } from "../src/core/config.js";
 import { Store } from "../src/core/db/store.js";
 import { createServer } from "../src/server/app.js";
+import { obsidianConfigPath } from "../src/core/vault/discovery.js";
 
 const tempDirs: string[] = [];
 afterEach(() => { for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -44,11 +45,14 @@ it("설정 변경은 localhost 요청과 같은 출처만 허용한다", async (
 
 it("허락 전에는 Obsidian 설정 파일의 볼트 경로를 후보에 넣지 않는다", async () => {
   const dir = mkdtempSync(path.join(os.tmpdir(), "ingestudy-settings-")); tempDirs.push(dir);
-  const configDir = path.join(dir, "obsidian"); mkdirSync(configDir);
+  const configFile = obsidianConfigPath(process.platform, dir, dir);
+  mkdirSync(path.dirname(configFile), { recursive: true });
   const vault = path.join(dir, "external-vault");
-  writeFileSync(path.join(configDir, "obsidian.json"), JSON.stringify({ vaults: { one: { path: vault } } }));
-  const previous = process.env.APPDATA;
+  writeFileSync(configFile, JSON.stringify({ vaults: { one: { path: vault } } }));
+  const previous = { APPDATA: process.env.APPDATA, HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
   process.env.APPDATA = dir;
+  process.env.HOME = dir;
+  process.env.USERPROFILE = dir;
   const store = new Store();
   let settings = loadConfig({ INGESTUDY_DATA_DIR: dir });
   const server = createServer({ store, webDir: null, vaultConfigured: false, getSettings: () => settings });
@@ -62,6 +66,8 @@ it("허락 전에는 Obsidian 설정 파일의 볼트 경로를 후보에 넣지
     expect(after.candidates).toContain(vault);
   } finally {
     server.close(); store.close();
-    if (previous === undefined) delete process.env.APPDATA; else process.env.APPDATA = previous;
+    for (const key of ["APPDATA", "HOME", "USERPROFILE"] as const) {
+      if (previous[key] === undefined) delete process.env[key]; else process.env[key] = previous[key];
+    }
   }
 });

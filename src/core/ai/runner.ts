@@ -51,7 +51,7 @@ export function resolveCli(command: "claude" | "codex", options: {
   const overrideName = `INGESTUDY_${command.toUpperCase()}_BIN`;
   const override = options.override ?? env[overrideName];
   if (override) {
-    const file = path.resolve(override);
+    const file = platform === "win32" ? path.win32.resolve(override) : path.resolve(override);
     if (!exists(file) || !/\.(exe|js|mjs|cjs)$/i.test(file)) {
       throw new CliNotFoundError(`${overrideName}에 실행 가능한 .exe 또는 JavaScript 진입점 경로를 지정하세요: ${file}`);
     }
