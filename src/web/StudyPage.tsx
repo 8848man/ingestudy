@@ -11,7 +11,7 @@ import { PairScreen } from "./PairScreen.js";
 import { ReviewTab } from "./ReviewTab.js";
 import {
   type FlushResult, OFFLINE_CARD_LIMIT, OFFLINE_EVENT, clearOfflineCards, connectionLabel, flushOutbox, loadOutbox, newClientId,
-  offlineQueue, queueAnswer, queueFeedback, saveOfflineCards,
+  offlineQueue, queueAnswer, queueFeedback, queueTask, saveOfflineCards,
 } from "./offline.js";
 
 /** 미전송 답변을 올린 뒤 화면에 알리는 이벤트(detail: FlushResult) */
@@ -81,7 +81,7 @@ export function StudyPage() {
           : pair === "offline" && !offlineStudy ? <Offline onRetry={() => { setPair("checking"); void fetchPairStatus().then(setPair); }} />
           : !paired && !offlineStudy ? <PairScreen status={pair} onStatus={setPair} />
           : <>
-            <div hidden={tab !== "today"}><TodayTab onReview={() => setTab("review")} /></div>
+            <div hidden={tab !== "today"}><TodayTab online={online} onReview={() => setTab("review")} /></div>
             {tab === "review" && <ReviewTab online={online} />}
             {tab === "settings" && <SettingsTab />}
           </>}
@@ -117,7 +117,7 @@ function Steps({ phase }: { phase: StudyPhase }) {
   </>;
 }
 
-function TodayTab({ onReview }: { onReview: () => void }) {
+function TodayTab({ online, onReview }: { online: boolean; onReview: () => void }) {
   const [pendingTasks, setPendingTasks] = useState<Array<{ id: number; title: string; text: string }>>([]);
   const [taskResult, setTaskResult] = useState("");
   const [cards, setCards] = useState<Card[]>([]);
@@ -139,6 +139,7 @@ function TodayTab({ onReview }: { onReview: () => void }) {
   const [offline, setOffline] = useState(false);
   const [dueReviews, setDueReviews] = useState(0);
   const [taskChoice, setTaskChoice] = useState<"unset" | "selected" | "skipped">("unset");
+  const [taskQueued, setTaskQueued] = useState(false);
   const card = cards[selected];
   const phase = studyPhase({ loaded, cardCount: cards.length, questionOpen, submitted: submitted !== null, feedbackOpen, feedbackSent: submitted?.feedback ?? null });
 
@@ -152,19 +153,26 @@ function TodayTab({ onReview }: { onReview: () => void }) {
     return () => { active = false; clearInterval(timer); };
   }, [phase, offline]);
 
+  function loadPendingTasks() {
+    void apiFetch("/api/tasks/pending").then((response) => {
+      if (!response.ok) throw new Error();
+      return response.json();
+    }).then((body: { tasks: Array<{ id: number; title: string; text: string }> }) => setPendingTasks(body.tasks)).catch(() => {});
+  }
+
   useEffect(() => {
     void loadCards().then((result) => {
       setCards(result.cards); setOffline(result.offline); setLoaded(true);
       if (result.offline && result.cards.length === 0) setError("카드를 불러오지 못했습니다. PC 서버가 켜져 있는지 확인하세요.");
     });
-    void apiFetch("/api/tasks/pending").then((response) => response.json())
-      .then((body: { tasks: Array<{ id: number; title: string; text: string }> }) => setPendingTasks(body.tasks)).catch(() => {});
   }, []);
+  useEffect(() => { if (online) loadPendingTasks(); }, [online]);
   // 미전송 답을 올렸으면 서버 답변 id로 바꿔 AI 평가를 이어 받는다.
   useEffect(() => {
     const onFlushed = (event: Event) => {
       const { uploaded, stopped } = (event as CustomEvent<FlushResult>).detail;
-      if (!stopped) setOffline(false);
+      if (!stopped) { setOffline(false); loadPendingTasks(); }
+      setTaskQueued((current) => current && Boolean(loadOutbox(localStorage).find((item) => item.clientId === submitted?.clientId)?.taskChosen));
       setSubmitted((current) => {
         const id = current?.clientId ? uploaded[current.clientId] : undefined;
         if (!current || id === undefined) return current;
@@ -174,7 +182,7 @@ function TodayTab({ onReview }: { onReview: () => void }) {
     };
     window.addEventListener(FLUSH_EVENT, onFlushed);
     return () => window.removeEventListener(FLUSH_EVENT, onFlushed);
-  }, []);
+  }, [submitted?.clientId]);
   useEffect(() => {
     if (!submitted || submitted.queued || (submitted.evaluationStatus !== "pending" && submitted.followUp?.status !== "pending" && submitted.appeal?.status !== "pending")) return;
     const timer = setInterval(() => {
@@ -187,17 +195,26 @@ function TodayTab({ onReview }: { onReview: () => void }) {
   function resetCardState() {
     setQuestionOpen(false); setFeedbackOpen(false); setShowQueue(false); setAnswer(""); setSubmitted(null); setNote("");
     setPendingFeedback(null); setFeedbackReason(""); setAppealOpen(false); setAppealReason(""); setError("");
-    setTaskChoice("unset");
+    setTaskChoice("unset"); setTaskQueued(false);
   }
 
   async function chooseTask() {
-    if (!submitted || submitted.queued || busy) return;
+    if (!submitted || !card || busy) return;
+    const queue = () => {
+      queueTask(localStorage, { clientId: submitted.clientId ?? newClientId(), cardId: card.id, answerId: submitted.queued ? undefined : submitted.id });
+      notifyOffline(); setTaskChoice("selected"); setTaskQueued(true); setError("");
+    };
+    if (submitted.queued || offline) { queue(); return; }
     setBusy(true);
     try {
       const response = await apiFetch(`/api/answers/${submitted.id}/task`, { method: "POST" });
-      if (!response.ok) throw new Error();
+      if (response.status === 409) { setTaskChoice("selected"); setError(""); return; }
+      if (!response.ok) {
+        if (response.status === 400) { setError("실행 task를 저장하지 못했어요. 다시 선택해 주세요."); return; }
+        queue(); return;
+      }
       setTaskChoice("selected"); setError("");
-    } catch { setError("실행 task를 저장하지 못했어요. 다시 선택해 주세요."); }
+    } catch { queue(); }
     finally { setBusy(false); }
   }
 
@@ -301,7 +318,7 @@ function TodayTab({ onReview }: { onReview: () => void }) {
   </div> : null;
   const errorBox = error ? <div className="panel alert" role="alert" style={{ marginBottom: 14 }}>{error}</div> : null;
 
-  if (pendingTasks.length > 0 && !offline) return <>
+  if (pendingTasks.length > 0 && !offline && (phase === "card" || phase === "empty")) return <>
     {errorBox}
     <p className="eyebrow">오늘 · 지난 실행 task 회수</p>
     <h2>{pendingTasks[0]!.title}</h2>
@@ -426,10 +443,9 @@ function TodayTab({ onReview }: { onReview: () => void }) {
     </div>
     {!card.knownCheck && card.task && <div className="panel soft"><div className="label">다음 작업 세션의 실행 task (선택)</div>
       <p className="copy">{card.task}</p>
-      {taskChoice === "unset" ? <div className="actions"><button type="button" className="btn primary" disabled={submitted.queued || busy} onClick={() => void chooseTask()}>이 task 해 보기</button>
+      {taskChoice === "unset" ? <div className="actions"><button type="button" className="btn primary" disabled={busy} onClick={() => void chooseTask()}>이 task 해 보기</button>
         <button type="button" className="btn" onClick={() => setTaskChoice("skipped")}>이번에는 건너뛰기</button></div>
-        : <p className="subtle">{taskChoice === "selected" ? "다음에 오늘 탭을 열면 결과를 물어볼게요." : "이번 task는 건너뛰었어요."}</p>}
-      {submitted.queued && taskChoice === "unset" && <p className="subtle">PC에 연결되면 task를 선택할 수 있어요.</p>}
+        : <p className="subtle">{taskChoice === "selected" ? taskQueued ? "선택을 이 폰에 저장했어요. PC에 연결되면 올려요." : "다음에 오늘 탭을 열면 결과를 물어볼게요." : "이번 task는 건너뛰었어요."}</p>}
     </div>}
     {card.knownCheck ? <>
       {submitted.knownCheck === "passed" && <div className="panel soft" role="status">확인 문제를 통과했어요. 이 개념은 학습함으로 기록하고 3일 뒤 복습하도록 예약했어요.</div>}

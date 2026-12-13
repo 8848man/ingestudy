@@ -6,7 +6,7 @@ import { FsVaultReader } from "../src/core/vault/reader.js";
 import { createServer } from "../src/server/app.js";
 import {
   type KeyValueStorage, type Post, OFFLINE_CARD_LIMIT, connectionLabel, flushOutbox, loadOfflineCards, loadOutbox, newClientId,
-  offlineQueue, queueAnswer, queueFeedback, saveOfflineCards,
+  offlineQueue, queueAnswer, queueFeedback, queueTask, saveOfflineCards,
 } from "../src/web/offline.js";
 import type { Card } from "../src/web/studyFlow.js";
 import { copyFixtureVault } from "./helpers.js";
@@ -55,6 +55,39 @@ describe("오프라인 카드 저장", () => {
 });
 
 describe("미전송 답변 올리기", () => {
+  it("오프라인 답과 선택한 task를 순서대로 올린다", async () => {
+    const storage = new MemoryStorage();
+    queueAnswer(storage, { clientId: "client-task-1", cardId: "a", answer: "합성 답", createdAt: "t" });
+    queueTask(storage, { clientId: "client-task-1", cardId: "a" });
+    const calls: string[] = [];
+    const result = await flushOutbox(storage, async (path) => {
+      calls.push(path);
+      return path === "/api/answers" ? reply(202, { id: 7 }) : reply(201);
+    });
+    expect(calls).toEqual(["/api/answers", "/api/answers/7/task"]);
+    expect(result).toEqual({ uploaded: { "client-task-1": 7 }, rejected: 0, stopped: false });
+    expect(loadOutbox(storage)).toEqual([]);
+  });
+
+  it("이미 올라간 답의 task만 보내고 409도 완료로 처리한다", async () => {
+    const storage = new MemoryStorage();
+    queueTask(storage, { clientId: "client-task-2", cardId: "a", answerId: 9 });
+    const calls: string[] = [];
+    const result = await flushOutbox(storage, async (path) => { calls.push(path); return reply(409); });
+    expect(calls).toEqual(["/api/answers/9/task"]);
+    expect(result.stopped).toBe(false);
+    expect(loadOutbox(storage)).toEqual([]);
+  });
+
+  it("task 전송이 5xx로 실패하면 선택을 남겨 다음 연결에서 다시 보낸다", async () => {
+    const storage = new MemoryStorage();
+    queueTask(storage, { clientId: "client-task-3", cardId: "a", answerId: 11 });
+    expect((await flushOutbox(storage, async () => reply(503))).stopped).toBe(true);
+    expect(loadOutbox(storage)).toMatchObject([{ clientId: "client-task-3", answerId: 11, taskChosen: true }]);
+    expect((await flushOutbox(storage, async () => reply(201))).stopped).toBe(false);
+    expect(loadOutbox(storage)).toEqual([]);
+  });
+
   it("답과 피드백을 차례로 올리고 목록을 비운다", async () => {
     const storage = new MemoryStorage();
     queueAnswer(storage, { clientId: "client-0001", cardId: "a", answer: "합성 답", createdAt: "t" });
