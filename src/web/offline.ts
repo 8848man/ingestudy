@@ -29,6 +29,7 @@ export interface PendingAnswer {
   createdAt: string;
   answerId?: number;
   feedback?: QueuedFeedback;
+  taskChosen?: true;
 }
 
 function readJson<T>(storage: KeyValueStorage, key: string, fallback: T): T {
@@ -78,6 +79,15 @@ export function queueFeedback(storage: KeyValueStorage, target: { clientId: stri
   saveOutbox(storage, items);
 }
 
+/** 선택한 실행 task를 답과 함께, 또는 이미 올라간 답의 id와 함께 보관한다. */
+export function queueTask(storage: KeyValueStorage, target: { clientId: string; cardId: string; answerId?: number }): void {
+  const items = loadOutbox(storage);
+  const index = items.findIndex((entry) => entry.clientId === target.clientId);
+  if (index >= 0) items[index] = { ...items[index]!, taskChosen: true };
+  else items.push({ clientId: target.clientId, cardId: target.cardId, answer: "", createdAt: new Date().toISOString(), answerId: target.answerId, taskChosen: true });
+  saveOutbox(storage, items);
+}
+
 /** 저장된 카드 가운데 이미 답한(미전송 목록에 있는) 카드를 뺀 학습 대기열 */
 export function offlineQueue(storage: KeyValueStorage): Card[] {
   const answered = new Set(loadOutbox(storage).map((item) => item.cardId));
@@ -113,6 +123,14 @@ export async function flushOutbox(storage: KeyValueStorage, post: Post): Promise
         const { id } = await res.json() as { id: number };
         result.uploaded[clientId] = id;
         patchItem(storage, clientId, { answerId: id });
+        item = findItem(storage, clientId);
+        if (!item) continue;
+      }
+      if (item.taskChosen) {
+        const res = await post(`/api/answers/${item.answerId}/task`, {});
+        if (res.status === 400) result.rejected++;
+        else if (res.status !== 201 && res.status !== 409) { result.stopped = true; break; }
+        patchItem(storage, clientId, { taskChosen: undefined });
         item = findItem(storage, clientId);
         if (!item) continue;
       }
